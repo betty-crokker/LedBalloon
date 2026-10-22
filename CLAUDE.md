@@ -42,6 +42,12 @@ Both are set to come up **off** after a power cycle, and are to stay that way: `
 back dark". A house that lights itself up at three in the morning because the power blinked is the
 thing this setting exists to prevent.
 
+Both halves of that matter, and the second one is the trap. The firmware applies the switch first
+and then the boot preset on top, so a preset saved while the lights were on turns them on again
+however `def.on` is set. South was found in exactly that state after the October power drop:
+`def.on` false and `def.ps` 3, where slot 3 is "Fall" with `on: true` across all three segments —
+the whole roofline would have come up lit. Setting the switch is not enough; clear the slot.
+
 ## Testing against the hardware
 
 Expected and encouraged — it is how every effect here has been checked, and it has caught bugs that
