@@ -145,6 +145,12 @@ public sealed class WledSocketClient : IAsyncDisposable
                 socket = new ClientWebSocket();
                 socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
 
+                // Pings rather than one-way pongs, and the connection given up when one goes
+                // unanswered. Without a timeout the keep-alive only proves that this end can still
+                // send, so a controller that dropped off and came back at a new address left a
+                // socket that looked open - and nothing looks for a controller whose socket is open.
+                socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(10);
+
                 await socket.ConnectAsync(_endpoint, cancellationToken).ConfigureAwait(false);
 
                 _socket = socket;

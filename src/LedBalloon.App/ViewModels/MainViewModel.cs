@@ -236,7 +236,7 @@ public sealed partial class MainViewModel : ViewModelBase
     private const int HouseTab = 0;
     private const int PresetsTab = 1;
 
-    private readonly ZeroconfWledDiscovery _discovery = new();
+    private readonly IWledDiscovery _discovery;
 
     /// <summary>
     /// How this asks before doing something that cannot be taken back. Set by the window.
@@ -456,9 +456,13 @@ public sealed partial class MainViewModel : ViewModelBase
     /// writing. Everything else about the view model is the same either way.
     /// </para>
     /// </summary>
-    internal MainViewModel(bool scanForControllers, AppPreferences? preferences = null)
+    internal MainViewModel(
+        bool scanForControllers,
+        AppPreferences? preferences = null,
+        IWledDiscovery? discovery = null)
     {
         _preferences = preferences ?? AppPreferences.Load();
+        _discovery = discovery ?? new ZeroconfWledDiscovery();
 
         // Through the property, not the field, so the hint beside the checkbox agrees with it. The
         // status line it also writes is overwritten by the startup steps a moment later.
@@ -1684,10 +1688,11 @@ public sealed partial class MainViewModel : ViewModelBase
         {
             await foreach (WledDiscoveryResult found in _discovery.DiscoverAsync(TimeSpan.FromSeconds(5)))
             {
-                int before = Devices.Count;
-                await AddDeviceAsync(found.ConnectHost, found.Name);
-
-                if (Devices.Count == before)
+                // Asked of the add rather than read off the count. A controller that has moved
+                // is added at its new address and dropped at its old one, which leaves the count
+                // where it was - and was taken for "already known", so a rescan that found
+                // nothing but a moved controller sat out the whole window before carrying on.
+                if (!await AddDeviceAsync(found.ConnectHost, found.Name))
                 {
                     // Already known, so nothing has changed and nobody needs telling.
                     continue;
@@ -1797,11 +1802,13 @@ public sealed partial class MainViewModel : ViewModelBase
         }
     }
 
-    internal async Task AddDeviceAsync(string host, string? discoveredName)
+    /// <summary>Adds the controller at <paramref name="host"/> and connects to it.</summary>
+    /// <returns>False when that address was already in the list, so nothing was added.</returns>
+    internal async Task<bool> AddDeviceAsync(string host, string? discoveredName)
     {
         if (Devices.Any(d => string.Equals(d.Host, host, StringComparison.OrdinalIgnoreCase)))
         {
-            return;
+            return false;
         }
 
         var device = new DeviceViewModel(host, discoveredName);
@@ -1838,7 +1845,16 @@ public sealed partial class MainViewModel : ViewModelBase
             {
                 duplicate.PropertyChanged -= OnDevicePropertyChanged;
                 Devices.Remove(duplicate);
+                StopLookingFor(duplicate);
                 _ = duplicate.DisposeAsync();
+
+                // The selection follows the box, not the address. Left alone it pointed at an entry
+                // that had just been disposed, and every button on the controller panel spoke to
+                // the address the controller had left.
+                if (ReferenceEquals(SelectedDevice, duplicate))
+                {
+                    SelectedDevice = device;
+                }
 
                 AnnounceEffectNames();
             }
@@ -1859,6 +1875,249 @@ public sealed partial class MainViewModel : ViewModelBase
         // one of those it runs at a moment when another is still missing, finds nothing, and never
         // runs again - the check is only as good as the moment it is made.
         RefreshPresetGaps();
+
+        return true;
+    }
+
+    // ---- A controller that has moved -------------------------------------------------------------
+
+    /// <summary>
+    /// How long a controller may be gone before it is looked for somewhere else.
+    /// </summary>
+    /// <remarks>
+    /// Long enough to sit out a reboot, which brings a WLED box back at the address it had in well
+    /// under this; short enough that a lease that really has moved is caught while somebody is
+    /// still wondering why the roof stopped answering. Settable so a test does not wait it out.
+    /// </remarks>
+    internal TimeSpan MoveGrace { get; set; } = TimeSpan.FromSeconds(20);
+
+    /// <summary>How long to wait between looks while a lost controller stays lost.</summary>
+    internal TimeSpan MoveRetry { get; set; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>The controllers being looked for, each with the means of calling the search off.</summary>
+    private readonly Dictionary<DeviceViewModel, System.Threading.CancellationTokenSource> _lost = [];
+
+    /// <summary>
+    /// Starts or stops looking for a controller as its live connection drops and comes back.
+    /// </summary>
+    /// <remarks>
+    /// The socket retries the address it was given and only that address, forever. That is right
+    /// for a reboot or a Wi-Fi blink and useless for a new DHCP lease, which is the one case where
+    /// the box is fine and simply somewhere else - and until this, nothing but a manual "Look
+    /// again" ever found it there.
+    /// </remarks>
+    private void OnControllerConnectionChanged(DeviceViewModel device)
+    {
+        if (device.IsConnected)
+        {
+            StopLookingFor(device);
+            return;
+        }
+
+        if (device.DeviceKey is null || _lost.ContainsKey(device) || !Devices.Contains(device))
+        {
+            return;
+        }
+
+        var search = new System.Threading.CancellationTokenSource();
+        _lost[device] = search;
+        _ = LookForMovedControllerAsync(device, search);
+    }
+
+    private void StopLookingFor(DeviceViewModel device)
+    {
+        if (_lost.Remove(device, out System.Threading.CancellationTokenSource? search))
+        {
+            search.Cancel();
+        }
+    }
+
+    private async Task LookForMovedControllerAsync(
+        DeviceViewModel device,
+        System.Threading.CancellationTokenSource search)
+    {
+        try
+        {
+            await Task.Delay(MoveGrace, search.Token);
+
+            while (!search.IsCancellationRequested && Devices.Contains(device) && !device.IsConnected)
+            {
+                if (await RelocateAsync(device, search.Token))
+                {
+                    return;
+                }
+
+                await Task.Delay(MoveRetry, search.Token);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // It came back where it was, or it was replaced. Either way the search is over.
+        }
+        finally
+        {
+            if (_lost.TryGetValue(device, out System.Threading.CancellationTokenSource? current) &&
+                ReferenceEquals(current, search))
+            {
+                _lost.Remove(device);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Looks for a controller that has stopped answering at its address, and moves to wherever it is
+    /// answering now.
+    /// </summary>
+    /// <remarks>
+    /// The box is recognised by its MAC, read from whatever answers - never by an address or a name
+    /// alone, since an address that has been given up is free to be given to anything else on the
+    /// network. Nothing is reloaded: the palettes, frame times and the project are all keyed by MAC,
+    /// so they are still this controller's at its new address, and reloading the project here would
+    /// have thrown away whatever had not been saved yet.
+    /// </remarks>
+    /// <returns>True when the controller was found somewhere else and is now listed there.</returns>
+    internal async Task<bool> RelocateAsync(
+        DeviceViewModel lost,
+        System.Threading.CancellationToken cancellationToken = default)
+    {
+        if (lost.DeviceKey is not { } key || IsScanning || _listening is { IsCompleted: false })
+        {
+            // A scan in progress will find it at its new address by itself.
+            return false;
+        }
+
+        string? found = await FindControllerElsewhereAsync(key, lost, cancellationToken);
+
+        if (found is null || cancellationToken.IsCancellationRequested || !Devices.Contains(lost))
+        {
+            return false;
+        }
+
+        string was = lost.Host;
+        string name = lost.DisplayName;
+
+        await AddDeviceAsync(found, null);
+
+        if (Devices.Contains(lost))
+        {
+            // Whatever answered did not finish connecting, so the old entry is still the one there
+            // is. Take the new one back out rather than leave two half-working entries for one box.
+            if (Devices.FirstOrDefault(d => string.Equals(d.Host, found, StringComparison.OrdinalIgnoreCase))
+                is { } failed && !ReferenceEquals(failed, lost))
+            {
+                failed.PropertyChanged -= OnDevicePropertyChanged;
+                Devices.Remove(failed);
+                _ = failed.DisposeAsync();
+            }
+
+            return false;
+        }
+
+        RefreshForDevices();
+        Status = $"{name} moved from {was} to {found}, and is connected there.";
+
+        return true;
+    }
+
+    /// <summary>
+    /// Where the controller with this MAC is answering now, other than anywhere already listed.
+    /// </summary>
+    private async Task<string?> FindControllerElsewhereAsync(
+        string key,
+        DeviceViewModel lost,
+        System.Threading.CancellationToken cancellationToken)
+    {
+        bool Listed(string host) =>
+            Devices.Any(d => string.Equals(d.Host, host, StringComparison.OrdinalIgnoreCase));
+
+        // The service browse first: it is what found the controller in the first place, and it
+        // answers with an address and a port.
+        using (var browsing = System.Threading.CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+        {
+            try
+            {
+                await foreach (WledDiscoveryResult result in _discovery.DiscoverAsync(
+                                   TimeSpan.FromSeconds(5), browsing.Token))
+                {
+                    if (!Listed(result.ConnectHost) &&
+                        await AnswersAsAsync(result.ConnectHost, key, cancellationToken))
+                    {
+                        // Found, so the rest of the window is not needed.
+                        browsing.Cancel();
+                        return result.ConnectHost;
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                // The window was called off from in here.
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // A browse that fails outright still leaves the name to try.
+            }
+        }
+
+        // Then the name WLED gives itself from its MAC, through the operating system's own resolver
+        // - a second, independent route to the same answer, for a network the browse does not
+        // reach. A name that still resolves to the old address is skipped by the listing check.
+        string? mdns = Project.FindController(key)?.MdnsHost ?? lost.Info?.MdnsHostName;
+
+        if (mdns is not { Length: > 0 })
+        {
+            return null;
+        }
+
+        System.Net.IPAddress[] addresses;
+
+        using (var resolving = System.Threading.CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+        {
+            resolving.CancelAfter(TimeSpan.FromSeconds(3));
+
+            try
+            {
+                addresses = await System.Net.Dns.GetHostAddressesAsync(
+                    mdns, System.Net.Sockets.AddressFamily.InterNetwork, resolving.Token);
+            }
+            catch (Exception ex) when (ex is System.Net.Sockets.SocketException or ArgumentException ||
+                                       (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+            {
+                return null;
+            }
+        }
+
+        foreach (System.Net.IPAddress address in addresses)
+        {
+            string host = address.ToString();
+
+            if (!Listed(host) && await AnswersAsAsync(host, key, cancellationToken))
+            {
+                return host;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Whether whatever is at <paramref name="host"/> is the controller with this MAC.</summary>
+    private static async Task<bool> AnswersAsAsync(
+        string host,
+        string key,
+        System.Threading.CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var client = new WledClient(host, TimeSpan.FromSeconds(3));
+            WledResponse? answer = await client.GetAsync(cancellationToken);
+
+            return string.Equals(answer?.Info?.DeviceKey, key, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is WledException or HttpRequestException or TaskCanceledException or
+                                       System.Text.Json.JsonException or UriFormatException &&
+                                   !cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -6400,12 +6659,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
     private void AfterDevicesChanged()
     {
-        RebuildPresetCatalog();
-        RebuildControllerStates();
-        RebuildSegmentRows();
-        OnPropertyChanged(nameof(ControllerSummary));
-
-        ReadMasterFromDevices();
+        RefreshForDevices();
 
         // Once the house is described, the hardware stops being the interesting thing.
         // While starting, the last step decides; switching here would flash a half-built window.
@@ -6413,6 +6667,21 @@ public sealed partial class MainViewModel : ViewModelBase
         {
             Mode = HasSegments ? AppMode.Design : AppMode.Setup;
         }
+    }
+
+    /// <summary>
+    /// Everything drawn from the list of controllers, without the change of screen that adding one
+    /// by hand goes on to make - which a controller found again in the background has no business
+    /// doing to whoever is in the middle of something.
+    /// </summary>
+    private void RefreshForDevices()
+    {
+        RebuildPresetCatalog();
+        RebuildControllerStates();
+        RebuildSegmentRows();
+        OnPropertyChanged(nameof(ControllerSummary));
+
+        ReadMasterFromDevices();
     }
 
     private void AfterProjectChanged(string status, bool dirty = true)
@@ -6993,6 +7262,11 @@ public sealed partial class MainViewModel : ViewModelBase
         {
             case nameof(DeviceViewModel.IsConnected):
                 OnPropertyChanged(nameof(ControllerSummary));
+
+                if (sender is DeviceViewModel changed)
+                {
+                    OnControllerConnectionChanged(changed);
+                }
 
                 // The audit needs the controller's LED count as well as its presets, and the two
                 // do not arrive together - with no count it has nothing to compare against and
