@@ -7855,7 +7855,16 @@ public sealed partial class MainViewModel : ViewModelBase
                 continue;
             }
 
-            if (worn.Palette is { } id && PalettesOn(key) is { } held &&
+            // A dark run is not what the scene looks like, whatever palette it was left holding.
+            if (worn.On == false || worn.Brightness == 0)
+            {
+                continue;
+            }
+
+            // Palette 0 is "Default" - the effect's own choice, which for Solid is the run's colour.
+            // Looked up as a gradient it came back as WLED's rainbow, so Stairs white, one run of
+            // plain white, wore a rainbow chip. Its colour is the better answer, and is taken below.
+            if (worn.Palette is int id && id > 0 && PalettesOn(key) is { } held &&
                 held.TryGetValue(id, out WledPalette? palette))
             {
                 return GradientOf(
