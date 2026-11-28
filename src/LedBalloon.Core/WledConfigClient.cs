@@ -327,15 +327,115 @@ public sealed class WledConfigClient
         entries.Add(WriteSun(schedule, SunTrigger.Sunrise));
         entries.Add(WriteSun(schedule, SunTrigger.Sunset));
 
-        if (timers["ins"] is JsonNode held && held.ToJsonString() == entries.ToJsonString())
+        // Compared the way the controller stores it, not the way it is written. WLED drops the empty
+        // clock slots and keeps no dates on the sun ones, so the ten entries written here come back
+        // as however many are in use. Compared as written, an unchanged timetable never matched and
+        // every save rewrote it on every controller - and every configuration write resets the
+        // segments, so every save also blanked the house. See PostConfigurationAsync.
+        if (timers["ins"] is JsonArray held && SameTimetable(held, entries))
         {
             return false;
         }
 
         timers["ins"] = entries;
 
+        await PostConfigurationAsync(configuration, "the timetable", cancellationToken)
+            .ConfigureAwait(false);
+
+        return true;
+    }
+
+    /// <summary>True when two timer lists say the same thing once both are stored the way WLED stores them.</summary>
+    internal static bool SameTimetable(JsonArray stored, JsonArray written) =>
+        AsStored(stored).ToJsonString() == AsStored(written).ToJsonString();
+
+    /// <summary>
+    /// A timer list as WLED's own serializer would write it: empty clock slots left out, and the
+    /// sun slots (hour 255) without a date range, which the firmware only keeps for the first eight.
+    /// </summary>
+    private static JsonArray AsStored(JsonArray entries)
+    {
+        var kept = new JsonArray();
+
+        foreach (JsonNode? node in entries)
+        {
+            if (node is not JsonObject entry)
+            {
+                continue;
+            }
+
+            int hour = Number(entry, "hour");
+            int minute = Number(entry, "min");
+            int macro = Number(entry, "macro");
+
+            if (hour == 0 && minute == 0 && macro == 0)
+            {
+                continue;
+            }
+
+            var canonical = new JsonObject
+            {
+                ["en"] = Number(entry, "en") != 0 ? 1 : 0,
+                ["hour"] = hour,
+                ["min"] = minute,
+                ["macro"] = macro,
+                ["dow"] = Number(entry, "dow"),
+            };
+
+            if (hour != 255)
+            {
+                canonical["start"] = new JsonObject
+                {
+                    ["mon"] = Number(entry["start"], "mon", 1),
+                    ["day"] = Number(entry["start"], "day", 1),
+                };
+                canonical["end"] = new JsonObject
+                {
+                    ["mon"] = Number(entry["end"], "mon", 12),
+                    ["day"] = Number(entry["end"], "day", 31),
+                };
+            }
+
+            kept.Add(canonical);
+        }
+
+        return kept;
+    }
+
+    private static int Number(JsonNode? parent, string key, int fallback = 0) =>
+        parent?[key] is JsonValue value && value.TryGetValue(out int number) ? number
+        : parent?[key] is JsonValue flag && flag.TryGetValue(out bool truth) ? (truth ? 1 : 0)
+        : fallback;
+
+    /// <summary>
+    /// How long to let the controller rebuild its outputs after a configuration write before
+    /// putting its segments back. Measured on North: the reset has landed well within this.
+    /// </summary>
+    public TimeSpan SettleBeforeRestoring { get; init; } = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>
+    /// Posts a whole configuration document, and then puts back what the controller was showing.
+    /// <para>
+    /// Any configuration post resets every segment to WLED's defaults - effect 0, palette 0, the
+    /// factory orange - even when nothing in the document changed and without a reboot. Measured on
+    /// North: Twinklecat and Stream before posting its own configuration back to it unchanged, solid
+    /// orange after, uptime unbroken. The firmware rebuilds its outputs on the post, and the segments
+    /// go with them. The app never heard about it, so it went on saying the scene was showing.
+    /// </para>
+    /// <para>
+    /// So the state is read first and posted back afterwards. Only the look - power, brightness and
+    /// the segments - since the rest of what /json/state reports is not something to replay.
+    /// </para>
+    /// </summary>
+    private async Task PostConfigurationAsync(
+        JsonObject configuration,
+        string what,
+        CancellationToken cancellationToken)
+    {
+        JsonObject? showing = await ReadShowingAsync(cancellationToken).ConfigureAwait(false);
+
         using var content = new StringContent(
-            configuration.ToJsonString(), System.Text.Encoding.UTF8, "application/json");
+            configuration.ToJsonString(), Encoding.UTF8, "application/json");
 
         using HttpResponseMessage response = await _http
             .PostAsync("json/cfg", content, cancellationToken)
@@ -345,11 +445,72 @@ public sealed class WledConfigClient
         {
             throw new WledHttpException(
                 response.StatusCode,
-                $"That controller would not take the timetable ({(int)response.StatusCode}). " +
+                $"That controller would not take {what} ({(int)response.StatusCode}). " +
                 "A settings PIN will block this.");
         }
 
-        return true;
+        if (showing is null)
+        {
+            return;
+        }
+
+        await Task.Delay(SettleBeforeRestoring, cancellationToken).ConfigureAwait(false);
+
+        using var restore = new StringContent(showing.ToJsonString(), Encoding.UTF8, "application/json");
+
+        try
+        {
+            using HttpResponseMessage put = await _http
+                .PostAsync("json/state", restore, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (HttpRequestException)
+        {
+            // The configuration landed, which is what was asked. A controller that will not take its
+            // look back is showing defaults, the same as before this existed.
+        }
+    }
+
+    /// <summary>
+    /// Power, brightness and segments as the controller reports them now, or null when it will not
+    /// say.
+    /// </summary>
+    private async Task<JsonObject?> ReadShowingAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            using HttpResponseMessage response = await _http
+                .GetAsync("json/state", cancellationToken)
+                .ConfigureAwait(false);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                return null;
+            }
+
+            if (JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken)
+                    .ConfigureAwait(false)) is not JsonObject state ||
+                state["seg"] is not JsonArray segments)
+            {
+                return null;
+            }
+
+            var look = new JsonObject { ["seg"] = segments.DeepClone() };
+
+            foreach (string key in new[] { "on", "bri" })
+            {
+                if (state[key] is { } value)
+                {
+                    look[key] = value.DeepClone();
+                }
+            }
+
+            return look;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>
@@ -432,20 +593,8 @@ public sealed class WledConfigClient
         ntp["ln"] = where.Longitude;
         ntp["tz"] = timeZone;
 
-        using var content = new StringContent(
-            configuration.ToJsonString(), System.Text.Encoding.UTF8, "application/json");
-
-        using HttpResponseMessage response = await _http
-            .PostAsync("json/cfg", content, cancellationToken)
+        await PostConfigurationAsync(configuration, "the location", cancellationToken)
             .ConfigureAwait(false);
-
-        if (!response.IsSuccessStatusCode)
-        {
-            throw new WledHttpException(
-                response.StatusCode,
-                $"That controller would not take the location ({(int)response.StatusCode}). " +
-                "A settings PIN will block this.");
-        }
     }
 
     /// <summary>
@@ -492,20 +641,8 @@ public sealed class WledConfigClient
             return false;
         }
 
-        using var content = new StringContent(
-            configuration.ToJsonString(), Encoding.UTF8, "application/json");
-
-        using HttpResponseMessage response = await _http
-            .PostAsync("json/cfg", content, cancellationToken)
+        await PostConfigurationAsync(configuration, "the boot state", cancellationToken)
             .ConfigureAwait(false);
-
-        if (!response.IsSuccessStatusCode)
-        {
-            throw new WledHttpException(
-                response.StatusCode,
-                $"That controller would not take the boot state ({(int)response.StatusCode}). " +
-                "A settings PIN will block this.");
-        }
 
         // The status code is not proof, the way it is not for the rename and the sound sync: a
         // settings PIN makes this post answer 200 and change nothing. The boot preset is the one
@@ -594,20 +731,9 @@ public sealed class WledConfigClient
             return false;
         }
 
-        using var content = new StringContent(
-            configuration.ToJsonString(), System.Text.Encoding.UTF8, "application/json");
-
-        using HttpResponseMessage response = await _http
-            .PostAsync("json/cfg", content, cancellationToken)
+        // The look is put back with its old bounds; saving re-cuts the segments straight after.
+        await PostConfigurationAsync(configuration, "the LED output lengths", cancellationToken)
             .ConfigureAwait(false);
-
-        if (!response.IsSuccessStatusCode)
-        {
-            throw new WledHttpException(
-                response.StatusCode,
-                $"That controller would not take the LED output lengths ({(int)response.StatusCode}). " +
-                "A settings PIN will block this.");
-        }
 
         return true;
     }
@@ -632,20 +758,8 @@ public sealed class WledConfigClient
             return false;
         }
 
-        using var content = new StringContent(
-            configuration.ToJsonString(), System.Text.Encoding.UTF8, "application/json");
-
-        using HttpResponseMessage response = await _http
-            .PostAsync("json/cfg", content, cancellationToken)
+        await PostConfigurationAsync(configuration, "the output settings", cancellationToken)
             .ConfigureAwait(false);
-
-        if (!response.IsSuccessStatusCode)
-        {
-            throw new WledHttpException(
-                response.StatusCode,
-                $"That controller would not take the output settings ({(int)response.StatusCode}). " +
-                "A settings PIN will block this.");
-        }
 
         return true;
     }

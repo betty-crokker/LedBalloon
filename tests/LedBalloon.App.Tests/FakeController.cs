@@ -156,6 +156,26 @@ internal sealed class FakeController : IDisposable
     /// </remarks>
     public int? BootPresetReported { get; set; }
 
+    /// <summary>
+    /// What <c>/json/state</c> answers with, or null to not answer it - the default, so the many tests
+    /// written before anything read it see the same controller they always did.
+    /// </summary>
+    public string? StateReported { get; set; }
+
+    /// <summary>The path of each entry in <see cref="Posts"/>, in the same order.</summary>
+    public IReadOnlyList<string> PostedTo
+    {
+        get
+        {
+            lock (_posted)
+            {
+                return [.. _postedTo];
+            }
+        }
+    }
+
+    private readonly List<string> _postedTo = [];
+
     /// <summary>Puts a custom palette on this controller, as if somebody had made it here.</summary>
     public void Holds(params string[] palettes)
     {
@@ -333,6 +353,7 @@ internal sealed class FakeController : IDisposable
                     lock (_posted)
                     {
                         _posted.Add(sent);
+                        _postedTo.Add(path.TrimEnd('/'));
 
                         // A configuration post replaces the configuration, the way the real one
                         // does, so a test can read back what it wrote rather than only that it
@@ -392,6 +413,18 @@ internal sealed class FakeController : IDisposable
                 context.Response.ContentType = "application/json";
                 context.Response.ContentLength64 = body.Length;
                 await context.Response.OutputStream.WriteAsync(body);
+
+                context.Response.Close();
+                continue;
+            }
+
+            if (path.TrimEnd('/') is "/json/state" && StateReported is { } state)
+            {
+                byte[] reported = Encoding.UTF8.GetBytes(state);
+
+                context.Response.ContentType = "application/json";
+                context.Response.ContentLength64 = reported.Length;
+                await context.Response.OutputStream.WriteAsync(reported);
 
                 context.Response.Close();
                 continue;
