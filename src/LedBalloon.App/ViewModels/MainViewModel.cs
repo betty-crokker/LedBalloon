@@ -425,8 +425,81 @@ public sealed partial class MainViewModel : ViewModelBase
         WriteEverythingAgainCommand.NotifyCanExecuteChanged();
     }
 
-    partial void OnHasUnsavedChangesChanged(bool value) =>
+    partial void OnHasUnsavedChangesChanged(bool value)
+    {
         SaveProjectCommand.NotifyCanExecuteChanged();
+
+        // Nothing unsaved means the project is what the controllers hold, so it is what the next
+        // "what changed" is measured from. Taken here rather than at each load and save, because
+        // this is the one place every way of arriving at "saved" passes through.
+        if (!value)
+        {
+            _savedDocument = LedBalloon.Core.Layout.ProjectChanges.Document(Project);
+        }
+
+        RefreshUnsavedSummary();
+    }
+
+    /// <summary>The project as it was last loaded or saved, which the unsaved list is measured from.</summary>
+    private System.Text.Json.Nodes.JsonObject? _savedDocument;
+
+    /// <summary>
+    /// What "Unsaved changes" is about, one line each - shown when the label is hovered or clicked.
+    /// </summary>
+    /// <remarks>
+    /// The label used to say only that something was different, which left nothing to go on when
+    /// deciding whether to save or throw it away - least of all when the answer was "nothing you
+    /// did". The project is compared in its saved form; the timetable, the power-cut setting, the
+    /// preset repairs and the output settings live outside it and are said from their own flags.
+    /// </remarks>
+    [ObservableProperty] private string _unsavedSummary = string.Empty;
+
+    /// <summary>Works the list out again, for the moment somebody looks at it.</summary>
+    [RelayCommand]
+    public void RefreshUnsavedSummary()
+    {
+        if (!HasUnsavedChanges)
+        {
+            UnsavedSummary = string.Empty;
+            return;
+        }
+
+        var lines = new List<string>();
+
+        if (_savedDocument is { } saved)
+        {
+            lines.AddRange(LedBalloon.Core.Layout.ProjectChanges.Describe(
+                saved, LedBalloon.Core.Layout.ProjectChanges.Document(Project)));
+        }
+
+        if (ScheduleChanged)
+        {
+            lines.Add("The timetable");
+        }
+
+        if (BootStateChanged)
+        {
+            lines.Add("What the house comes back to after a power cut");
+        }
+
+        foreach (((string key, string name), PresetRepair repair) in _presetRepairs)
+        {
+            string controller = Project.FindController(key)?.DisplayName() ?? key;
+            lines.Add(repair == PresetRepair.Delete
+                ? $"Preset '{name}' on {controller} to be deleted"
+                : $"Preset '{name}' on {controller} to be stretched to the strip");
+        }
+
+        foreach ((string key, int number) in _pendingOutputSettings.Keys)
+        {
+            string controller = Project.FindController(key)?.DisplayName() ?? key;
+            lines.Add($"Output {number} settings on {controller}");
+        }
+
+        UnsavedSummary = lines.Count == 0
+            ? "Something changed and was put back - saving would write the same thing again."
+            : string.Join(Environment.NewLine, lines.Select(line => "• " + line));
+    }
 
     /// <summary>Bumped when segments are added or removed, so the canvas re-watches the list.</summary>
     [ObservableProperty] private int _layoutRevision;

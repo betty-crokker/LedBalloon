@@ -94,10 +94,26 @@
       <DockPanel>
         <TextBlock DockPanel.Dock="Right" Classes="hint" Margin="12,0,0,0"
                    Text="{Binding ControllerSummary}" />
-        <Border DockPanel.Dock="Right" Margin="12,0,0,0" Padding="7,1" CornerRadius="3"
-                Background="#C9821B" IsVisible="{Binding HasUnsavedChanges}">
+        <!-- A button rather than a label, so it can say what it is about: hovering shows the list,
+             clicking keeps it open. Worked out again as the pointer arrives, so it is never the list
+             from the last time somebody looked. Styled to look like the label it replaced. -->
+        <Button DockPanel.Dock="Right" Margin="12,0,0,0" Padding="7,1" CornerRadius="3"
+                MinHeight="0" BorderThickness="0" Cursor="Hand"
+                Background="#C9821B" Foreground="White"
+                IsVisible="{Binding HasUnsavedChanges}"
+                Command="{Binding RefreshUnsavedSummaryCommand}"
+                PointerEntered="OnUnsavedPointerEntered"
+                ToolTip.Tip="{Binding UnsavedSummary}">
           <TextBlock Text="Unsaved changes" FontSize="12" Foreground="White" />
-        </Border>
+          <Button.Flyout>
+            <Flyout Placement="TopEdgeAlignedRight">
+              <StackPanel Spacing="6" MaxWidth="520">
+                <TextBlock Text="Not saved yet" FontWeight="SemiBold" />
+                <TextBlock Text="{Binding UnsavedSummary}" TextWrapping="Wrap" />
+              </StackPanel>
+            </Flyout>
+          </Button.Flyout>
+        </Button>
         <TextBlock Text="{Binding Status}" TextTrimming="CharacterEllipsis" />
       </DockPanel>
     </Border>

@@ -40,6 +40,13 @@ public partial class MainWindow : Window
 
     private MainViewModel? ViewModel => DataContext as MainViewModel;
 
+    /// <summary>
+    /// Works the unsaved list out as the pointer reaches the label, before its tooltip opens, so the
+    /// tooltip is about now rather than about whenever the list was last asked for.
+    /// </summary>
+    private void OnUnsavedPointerEntered(object? sender, PointerEventArgs e) =>
+        ViewModel?.RefreshUnsavedSummary();
+
     // ---- Dragging a run along its output, or onto another one -------------------------------------
 
     /// <summary>
