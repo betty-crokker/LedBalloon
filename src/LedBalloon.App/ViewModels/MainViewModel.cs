@@ -7685,6 +7685,12 @@ public sealed partial class MainViewModel : ViewModelBase
 
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
+            // Reading is not editing. Filling in the pickers below raises the same notifications a
+            // person changing them does, and those set the one "unsaved changes" banner as well as
+            // the two flags put back at the end - so the app said "unsaved changes" the moment it
+            // started, having changed nothing. Whatever was unsaved before the read still is.
+            bool unsavedBefore = HasUnsavedChanges;
+
             Schedule.Clear();
             foreach (ScheduleRow row in shown)
             {
@@ -7708,6 +7714,7 @@ public sealed partial class MainViewModel : ViewModelBase
             // boot state has been touched, and reading a controller is not touching it.
             BootStateChanged = false;
             ScheduleChanged = false;
+            HasUnsavedChanges = unsavedBefore;
             OnPropertyChanged(nameof(SceneTimerNote));
             RefreshPresetGaps();
         });
