@@ -47,6 +47,12 @@ public static class SceneResolver
         // most of the way to not leaving them alone at all.
         bool mentioned = scene.Mentions(project.SegmentsOn(controllerKey).Select(s => s.Id));
 
+        // A brightness of zero is darkness, and has to be said as "off". WLED reads on:true beside
+        // bri:0 as "switch on at the last brightness" - applying the Off scene put South up at 128
+        // with every segment running - so a dark controller is sent off and no brightness at all.
+        byte? brightness = mentioned ? scene.BrightnessOn(controllerKey) : null;
+        bool dark = brightness == 0;
+
         var state = new WledState
         {
             // Power goes the same way as brightness, and for the same reason. Both are one setting
@@ -57,8 +63,8 @@ public static class SceneResolver
             // scene is a look and a look is on. A scene written down while the house was dark
             // carried off inside it, and applying it then switched the house off - the app and the
             // timer agreeing with each other and both of them wrong.
-            On = mentioned ? true : null,
-            Brightness = mentioned ? scene.BrightnessOn(controllerKey) : null,
+            On = mentioned ? !dark : null,
+            Brightness = dark ? null : brightness,
             TransitionOnce = scene.Transition,
             Segments = [],
         };
@@ -242,8 +248,12 @@ public static class SceneResolver
         ArgumentNullException.ThrowIfNull(segment);
         ArgumentNullException.ThrowIfNull(appearance);
 
-        segment.On = appearance.On ?? true;
-        segment.Brightness = appearance.Brightness;
+        // Zero is off, said as off. WLED takes a segment bri of 0 as "switch off" and the on:true
+        // beside it as "switch back on", at whatever opacity it had - so a dark run came up at full.
+        bool dark = appearance.Brightness == 0;
+
+        segment.On = !dark && (appearance.On ?? true);
+        segment.Brightness = dark ? null : appearance.Brightness;
         segment.Effect = appearance.Effect;
         segment.Palette = appearance.Palette;
         segment.Speed = appearance.Speed;

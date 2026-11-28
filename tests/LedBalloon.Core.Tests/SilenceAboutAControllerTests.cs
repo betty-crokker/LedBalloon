@@ -67,7 +67,9 @@ public class SilenceAboutAControllerTests
             Segments = { ["porch"] = new SceneEntry { On = true, Effect = 1 } },
         };
 
-        Assert.True(SceneResolver.ResolveFor(House(), scene, South).On);
+        // South is spoken to, and at zero it is spoken to as off: on:true beside bri:0 is what WLED
+        // reads as "come on at the last brightness". See AdarkSceneIsSentAsOffTests.
+        Assert.False(SceneResolver.ResolveFor(House(), scene, South).On);
         Assert.Null(SceneResolver.ResolveFor(House(), scene, North).On);
     }
 

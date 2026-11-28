@@ -101,7 +101,11 @@ public static class ScenePublisher
             // timer, or the wall button - asking to see this look, and a look that starts by
             // switching the house off cannot be seen. Scenes captured before this carry on
             // working, because this is the only place it is decided.
-            On = true,
+            //
+            // The one exception is a scene that is dark on this controller - a brightness of zero -
+            // which the resolver says as off, because WLED reads on:true with bri:0 as "come on at
+            // the last brightness". Recalling the Off preset lit South at 128.
+            On = state.On != false,
             Brightness = state.Brightness,
             Transition = scene.Transition,
             Segments = state.Segments,
