@@ -6992,6 +6992,20 @@ public sealed partial class MainViewModel : ViewModelBase
         {
             Project.Reflow(key);
             LayoutRevision++;
+
+            // The output's length and the controller's total are the runs added up, and they are
+            // what saving will write - so they move as the run does. They used to wait for the list
+            // to be rebuilt, which left "Output 1 · 10 LEDs" sitting over a run that said 7.
+            foreach (ControllerCoverage controller in Coverage.Where(
+                         c => string.Equals(c.Key, key, StringComparison.OrdinalIgnoreCase)))
+            {
+                foreach (OutputGroup output in controller.Outputs)
+                {
+                    output.RunsChanged();
+                }
+
+                controller.RunsChanged();
+            }
         }
 
         if (e.PropertyName is nameof(Segment.Count) or nameof(Segment.Output) or nameof(Segment.ControllerKey))
@@ -7767,7 +7781,7 @@ public sealed partial class MainViewModel : ViewModelBase
             Schedule.Clear();
             foreach (ScheduleRow row in shown)
             {
-                row.PropertyChanged += (_, _) => ScheduleChanged = true;
+                row.PropertyChanged += (_, _) => ScheduleChanged = TimetableDiffers();
                 Schedule.Add(row);
             }
 
@@ -7786,6 +7800,7 @@ public sealed partial class MainViewModel : ViewModelBase
             // Both flags last. Setting the two above raises the change notifications that say the
             // boot state has been touched, and reading a controller is not touching it.
             BootStateChanged = false;
+            _timetableAsRead = TimetableAsShown();
             ScheduleChanged = false;
             HasUnsavedChanges = unsavedBefore;
             OnPropertyChanged(nameof(SceneTimerNote));
@@ -8021,9 +8036,31 @@ public sealed partial class MainViewModel : ViewModelBase
 
         await show(row);
 
-        ScheduleChanged = true;
-        HasUnsavedChanges = true;
+        ScheduleChanged = TimetableDiffers();
     }
+
+    /// <summary>The timetable as the controllers last said it, one line per row, for comparing with.</summary>
+    private string _timetableAsRead = string.Empty;
+
+    /// <summary>
+    /// What the rows on screen say, reduced to what saving would write.
+    /// </summary>
+    private string TimetableAsShown() =>
+        string.Join("\n", Schedule.Select(row =>
+            $"{row.Enabled}|{row.Trigger?.Sun}|{row.Hour}|{row.Minute}|{row.Preset?.Name}|" +
+            $"{row.DaysOfWeek}|{row.StartMonth}/{row.StartDay}-{row.EndMonth}/{row.EndDay}"));
+
+    /// <summary>
+    /// True when the timetable on screen differs from the one read off the controllers.
+    /// </summary>
+    /// <remarks>
+    /// Compared rather than flagged. It used to count any notification from any row as an edit, and
+    /// a row is told things nobody typed - the timer window's own controls write their values back
+    /// as they are laid out - so "the timetable" turned up in the unsaved list without a line of it
+    /// having been touched. An edit that is undone by hand also stops counting.
+    /// </remarks>
+    private bool TimetableDiffers() =>
+        !string.Equals(TimetableAsShown(), _timetableAsRead, StringComparison.Ordinal);
 
     [RelayCommand]
     private async Task OpenScheduleAsync()
@@ -8074,10 +8111,10 @@ public sealed partial class MainViewModel : ViewModelBase
             Preset = PresetChoice.Switches[0],
         };
 
-        row.PropertyChanged += (_, _) => ScheduleChanged = true;
+        row.PropertyChanged += (_, _) => ScheduleChanged = TimetableDiffers();
 
         Schedule.Add(row);
-        ScheduleChanged = true;
+        ScheduleChanged = TimetableDiffers();
     }
 
     /// <summary>
@@ -8131,7 +8168,7 @@ public sealed partial class MainViewModel : ViewModelBase
     {
         if (row is not null && Schedule.Remove(row))
         {
-            ScheduleChanged = true;
+            ScheduleChanged = TimetableDiffers();
         }
     }
 

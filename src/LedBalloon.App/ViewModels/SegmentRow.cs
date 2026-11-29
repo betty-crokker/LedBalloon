@@ -129,7 +129,11 @@ public sealed partial class ControllerCoverage(
     public bool HasRuns => Outputs.Any(o => o.Runs.Count > 0);
 
     /// <summary>Call after refilling <see cref="Outputs"/>, which says nothing itself.</summary>
-    public void RunsChanged() => OnPropertyChanged(nameof(HasRuns));
+    public void RunsChanged()
+    {
+        OnPropertyChanged(nameof(HasRuns));
+        OnPropertyChanged(nameof(Summary));
+    }
 
     /// <summary>
     /// What is plugged in. No longer "all 356 LEDs described": the controller's LED count is the
