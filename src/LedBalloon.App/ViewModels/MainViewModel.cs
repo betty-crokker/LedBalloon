@@ -423,6 +423,7 @@ public sealed partial class MainViewModel : ViewModelBase
         FinishSetupCommand.NotifyCanExecuteChanged();
         SaveProjectCommand.NotifyCanExecuteChanged();
         WriteEverythingAgainCommand.NotifyCanExecuteChanged();
+        FixClocksCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnHasUnsavedChangesChanged(bool value)
@@ -7592,6 +7593,8 @@ public sealed partial class MainViewModel : ViewModelBase
         OnPropertyChanged(nameof(LocationMeant));
         OnPropertyChanged(nameof(LocationIsNotAPlace));
         SaveLocationCommand.NotifyCanExecuteChanged();
+        FixClocksCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(ClockFixNote));
     }
 
     /// <summary>Every zone WLED understands, which is the only list that can be offered.</summary>
@@ -7599,33 +7602,36 @@ public sealed partial class MainViewModel : ViewModelBase
 
     [ObservableProperty] private WledTimeZone? _timeZone;
 
-    partial void OnTimeZoneChanged(WledTimeZone? value) =>
+    partial void OnTimeZoneChanged(WledTimeZone? value)
+    {
         SaveLocationCommand.NotifyCanExecuteChanged();
+        FixClocksCommand.NotifyCanExecuteChanged();
+    }
 
     /// <summary>What the controllers say about it now, or why they could not be asked.</summary>
     [ObservableProperty] private string _locationNotice = string.Empty;
 
-    /// <summary>Reads the location back off the controllers, so the boxes are what is shown.</summary>
-    private async Task LoadLocationAsync()
+    /// <summary>
+    /// Reads the location back off the controllers, so the boxes are what is shown - and notices a
+    /// controller whose clock is not the house's.
+    /// <para>
+    /// The house's answer is taken from a controller that sets its clock and knows where it is,
+    /// never from one that does not: North Lower reported 0, 0 and UTC, and had it answered first
+    /// the boxes would have offered those as the house.
+    /// </para>
+    /// </summary>
+    internal async Task LoadLocationAsync()
     {
-        var said = new List<string>();
-        HouseLocation? found = null;
-        int? zone = null;
+        var read = new List<(DeviceViewModel Device, ControllerClock Clock)>();
 
         foreach (DeviceViewModel device in Devices)
         {
             try
             {
                 (HouseLocation? where, int? tz, bool syncing) =
-                    await new WledConfigClient(device.Host).GetLocationAsync();
+                    await ConfigClientFor(device.Host).GetLocationAsync();
 
-                found ??= where;
-                zone ??= tz;
-
-                if (!syncing)
-                {
-                    said.Add($"{device.DisplayName} is not syncing its clock, so its sun timers cannot be right.");
-                }
+                read.Add((device, new ControllerClock(where, tz, syncing)));
             }
             catch (Exception ex) when (ex is WledException or HttpRequestException or TaskCanceledException)
             {
@@ -7633,17 +7639,137 @@ public sealed partial class MainViewModel : ViewModelBase
             }
         }
 
+        ControllerClock? trusted = read
+            .Select(r => (ControllerClock?)r.Clock)
+            .FirstOrDefault(c => c is { Syncing: true, Where: not null, TimeZone: not null });
+
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
-            if (found is { } where && LocationPasted.Trim().Length == 0)
+            HouseLocation? houseWhere = trusted?.Where;
+            int? houseZone = trusted?.TimeZone;
+
+            if (houseWhere is { } where && LocationPasted.Trim().Length == 0)
             {
                 LocationPasted = where.ToString();
             }
 
-            TimeZone ??= WledTimeZone.ById(zone);
+            TimeZone ??= WledTimeZone.ById(houseZone);
+
+            // Measured against what the house says, or failing that against what is in the boxes,
+            // so a house where nobody has been told yet still hears about it.
+            houseWhere ??= LocationMeant;
+            houseZone ??= TimeZone?.Id;
+
+            var said = new List<string>();
+            _clocksToFix.Clear();
+
+            foreach ((DeviceViewModel device, ControllerClock clock) in read)
+            {
+                if (clock.Describe(device.DisplayName, houseWhere, houseZone) is { } sentence)
+                {
+                    said.Add(sentence);
+                    _clocksToFix.Add(device);
+                }
+            }
+
+            _houseClock = (houseWhere, houseZone);
             LocationNotice = string.Join(" ", said);
+            ClockTrouble = string.Join(Environment.NewLine, said);
+            FixClocksCommand.NotifyCanExecuteChanged();
         });
     }
+
+    /// <summary>The controllers the last read found keeping the wrong time, for "Fix it" to write to.</summary>
+    private readonly List<DeviceViewModel> _clocksToFix = [];
+
+    /// <summary>Where the house is and its zone, as the last read worked them out.</summary>
+    private (HouseLocation? Where, int? Zone) _houseClock;
+
+    /// <summary>
+    /// Every controller that is keeping the wrong time, and why, one to a line. Empty when they all
+    /// agree.
+    /// <para>
+    /// Shown in the status bar, not only beside the location boxes. Those sit at the foot of the
+    /// controllers panel, which is the last place to look when a scene simply does not come on - and
+    /// a wrong clock is invisible from everywhere else: the timetable reads right, the preset reads
+    /// right, and the lights do nothing.
+    /// </para>
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasClockTrouble))]
+    [NotifyPropertyChangedFor(nameof(ClockTroubleTitle))]
+    private string _clockTrouble = string.Empty;
+
+    public bool HasClockTrouble => ClockTrouble.Length > 0;
+
+    /// <summary>The chip's own words: which controller, so it is not one more vague warning.</summary>
+    public string ClockTroubleTitle => _clocksToFix.Count switch
+    {
+        0 => string.Empty,
+        1 => $"{_clocksToFix[0].DisplayName}: wrong clock",
+        int n => $"{n} controllers: wrong clock",
+    };
+
+    /// <summary>What "Fix it" will do, said before it is pressed.</summary>
+    public string ClockFixNote => _houseClock is ({ } where, { } zone)
+        ? $"Fix it sets {(_clocksToFix.Count == 1 ? "it" : "them")} to {where}, " +
+          $"{WledTimeZone.ById(zone)?.Name ?? zone.ToString(System.Globalization.CultureInfo.InvariantCulture)}, " +
+          "with the clock set from the internet. One that was not setting its clock restarts to " +
+          "start it, and comes back showing what it shows now."
+        : "Nothing here knows where the house is yet. Paste it into \"Where the house is\" under " +
+          "Controllers, pick the time zone, and then fix it.";
+
+    /// <summary>
+    /// Makes a configuration client. A seam so a test can make restarts instant; the app never
+    /// changes it.
+    /// </summary>
+    internal Func<string, WledConfigClient> ConfigClientFor { get; set; } = host => new WledConfigClient(host);
+
+    private bool CanFixClocks =>
+        _clocksToFix.Count > 0 && !IsBusy &&
+        (_houseClock.Where ?? LocationMeant) is not null &&
+        (_houseClock.Zone ?? TimeZone?.Id) is not null;
+
+    /// <summary>
+    /// Gives the controllers keeping the wrong time the house's location, zone and clock - and only
+    /// those, since the ones already right have nothing to gain from a configuration write.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanFixClocks))]
+    private async Task FixClocksAsync()
+    {
+        if ((_houseClock.Where ?? LocationMeant) is not { } where ||
+            (_houseClock.Zone ?? TimeZone?.Id) is not { } zone)
+        {
+            return;
+        }
+
+        IsBusy = true;
+        var fixedOnes = new List<string>();
+
+        try
+        {
+            foreach (DeviceViewModel device in _clocksToFix.ToArray())
+            {
+                Status = $"Setting {device.DisplayName}'s clock...";
+                await ConfigClientFor(device.Host).SetLocationAsync(where, zone);
+                fixedOnes.Add(device.DisplayName);
+            }
+
+            Status = $"{string.Join(" and ", fixedOnes)} now keep{(fixedOnes.Count == 1 ? "s" : "")} the house's time.";
+        }
+        catch (Exception ex) when (ex is WledException or HttpRequestException or TaskCanceledException)
+        {
+            Status = $"Could not set the clock: {ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+
+        await LoadLocationAsync();
+    }
+
+    partial void OnClockTroubleChanged(string value) => OnPropertyChanged(nameof(ClockFixNote));
 
     /// <summary>True once there is somewhere to send and somewhere to send it to.</summary>
     private bool CanSaveLocation => LocationMeant is not null && TimeZone is not null && !IsBusy;
@@ -7665,7 +7791,7 @@ public sealed partial class MainViewModel : ViewModelBase
         {
             foreach (DeviceViewModel device in Devices)
             {
-                await new WledConfigClient(device.Host).SetLocationAsync(where, zone.Id);
+                await ConfigClientFor(device.Host).SetLocationAsync(where, zone.Id);
             }
 
             Status = $"The controllers know where they are: {where}, {zone.Name}.";

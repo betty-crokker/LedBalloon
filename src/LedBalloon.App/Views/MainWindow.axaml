@@ -94,6 +94,27 @@
       <DockPanel>
         <TextBlock DockPanel.Dock="Right" Classes="hint" Margin="12,0,0,0"
                    Text="{Binding ControllerSummary}" />
+        <!-- A controller keeping the wrong time. Down here rather than only beside the location
+             boxes, because from anywhere else a wrong clock is invisible: the timetable and the
+             preset both read right and the lights simply do not come on. -->
+        <Button DockPanel.Dock="Right" Margin="12,0,0,0" Padding="7,1" CornerRadius="3"
+                MinHeight="0" BorderThickness="0" Cursor="Hand"
+                Background="#B0413E" Foreground="White"
+                IsVisible="{Binding HasClockTrouble}"
+                ToolTip.Tip="{Binding ClockTrouble}"
+                AutomationProperties.AutomationId="ClockTrouble">
+          <TextBlock Text="{Binding ClockTroubleTitle}" FontSize="12" Foreground="White" />
+          <Button.Flyout>
+            <Flyout Placement="TopEdgeAlignedRight">
+              <StackPanel Spacing="8" MaxWidth="520">
+                <TextBlock Text="Timers will fire at the wrong time" FontWeight="SemiBold" />
+                <TextBlock Text="{Binding ClockTrouble}" TextWrapping="Wrap" />
+                <TextBlock Classes="hint" Text="{Binding ClockFixNote}" TextWrapping="Wrap" />
+                <Button Content="Fix it" Command="{Binding FixClocksCommand}" HorizontalAlignment="Left" />
+              </StackPanel>
+            </Flyout>
+          </Button.Flyout>
+        </Button>
         <!-- A button rather than a label, so it can say what it is about: hovering shows the list,
              clicking keeps it open. Worked out again as the pointer arrives, so it is never the list
              from the last time somebody looked. Styled to look like the label it replaced. -->
@@ -673,6 +694,8 @@
                   <TextBlock Classes="hint" Foreground="#C9821B" TextWrapping="Wrap"
                              Text="{Binding LocationNotice}"
                              IsVisible="{Binding LocationNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                  <Button Content="Fix it" Command="{Binding FixClocksCommand}" HorizontalAlignment="Left"
+                          IsVisible="{Binding HasClockTrouble}" />
                 </StackPanel>
               </Border>
 

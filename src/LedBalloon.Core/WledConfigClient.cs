@@ -430,7 +430,8 @@ public sealed class WledConfigClient
     private async Task PostConfigurationAsync(
         JsonObject configuration,
         string what,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool restart = false)
     {
         JsonObject? showing = await ReadShowingAsync(cancellationToken).ConfigureAwait(false);
 
@@ -447,6 +448,13 @@ public sealed class WledConfigClient
                 response.StatusCode,
                 $"That controller would not take {what} ({(int)response.StatusCode}). " +
                 "A settings PIN will block this.");
+        }
+
+        // A restart comes back to the power-cut setting - dark, in this house - so the look is put
+        // back afterwards, the same as after a post without one.
+        if (restart && !await RestartAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return;
         }
 
         if (showing is null)
@@ -532,9 +540,13 @@ public sealed class WledConfigClient
             return (null, null, false);
         }
 
+        // 0, 0 is what a controller that was never told reports - a point in the Gulf of Guinea that
+        // is nobody's house. Read as a place, it was offered as the house's location and its sunset
+        // worked out for the equator.
         HouseLocation? where =
             ntp.TryGetProperty("lt", out JsonElement lt) && lt.TryGetDouble(out double latitude) &&
-            ntp.TryGetProperty("ln", out JsonElement ln) && ln.TryGetDouble(out double longitude)
+            ntp.TryGetProperty("ln", out JsonElement ln) && ln.TryGetDouble(out double longitude) &&
+            (latitude != 0 || longitude != 0)
                 ? new HouseLocation(latitude, longitude)
                 : null;
 
@@ -588,13 +600,69 @@ public sealed class WledConfigClient
 
         // Without this the controller never learns the time, and a sun timer on a controller that
         // does not know the date fires whenever its uptime clock happens to say.
+        bool wasSyncing = ntp["en"] is JsonValue on && on.TryGetValue(out bool yes) && yes;
+
         ntp["en"] = true;
         ntp["lt"] = where.Latitude;
         ntp["ln"] = where.Longitude;
         ntp["tz"] = timeZone;
 
-        await PostConfigurationAsync(configuration, "the location", cancellationToken)
+        // Turning the sync on through the configuration saves it but does not start it: measured on
+        // North Lower, the clock still read 1970 half a minute after the post and was right the
+        // moment it restarted. The zone and the place take effect without one.
+        await PostConfigurationAsync(
+                configuration, "the location", cancellationToken, restart: !wasSyncing)
             .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// How long a restarting controller is given to actually go away before it is asked whether it
+    /// is back - so the answer is not the old one, still finishing the reply.
+    /// </summary>
+    public TimeSpan RestartGrace { get; init; } = TimeSpan.FromSeconds(3);
+
+    /// <summary>How long to wait for a restarted controller to answer again before giving up on it.</summary>
+    public TimeSpan RestartTimeout { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Restarts the controller and waits until it answers again.
+    /// </summary>
+    /// <returns>True once it answers; false when it had not come back within <see cref="RestartTimeout"/>.</returns>
+    private async Task<bool> RestartAsync(CancellationToken cancellationToken)
+    {
+        using var reboot = new StringContent("""{"rb":true}""", Encoding.UTF8, "application/json");
+
+        using (await _http.PostAsync("json/state", reboot, cancellationToken).ConfigureAwait(false))
+        {
+        }
+
+        await Task.Delay(RestartGrace, cancellationToken).ConfigureAwait(false);
+
+        DateTime until = DateTime.UtcNow + RestartTimeout;
+
+        while (DateTime.UtcNow < until)
+        {
+            try
+            {
+                using var probe = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                probe.CancelAfter(TimeSpan.FromSeconds(2));
+
+                // Any answer at all is the controller back; what it says does not matter.
+                using HttpResponseMessage answer = await _http
+                    .GetAsync("json/info", probe.Token)
+                    .ConfigureAwait(false);
+
+                return true;
+            }
+            catch (Exception ex) when (
+                ex is HttpRequestException ||
+                (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+            {
+                await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
