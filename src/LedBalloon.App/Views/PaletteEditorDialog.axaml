@@ -76,6 +76,38 @@
                   IsEnabled="{Binding CanRemoveChosen}"
                   AutomationProperties.AutomationId="PaletteRemove" />
 
+          <!-- A built-in to begin from, since the built-ins themselves cannot be changed. A menu of
+               gradients rather than names, because "Icefire" is a colour somebody remembers seeing,
+               not a word they remember reading. -->
+          <Button x:Name="StartFrom" DockPanel.Dock="Bottom" Classes="block" Content="Start from a built-in..." Margin="0,6,0,0"
+                  IsEnabled="{Binding CanAdd}"
+                  IsVisible="{Binding HasBuiltIns}"
+                  AutomationProperties.AutomationId="PaletteStartFrom">
+            <Button.Flyout>
+              <Flyout Placement="RightEdgeAlignedBottom">
+                <ScrollViewer MaxHeight="460" Width="240" HorizontalScrollBarVisibility="Disabled">
+                  <ItemsControl ItemsSource="{Binding BuiltIns}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:PaletteStarter">
+                        <Button Classes="block" HorizontalContentAlignment="Stretch" Margin="0,1"
+                                Padding="6,4" Background="Transparent"
+                                Command="{Binding $parent[ItemsControl].((vm:PaletteEditorViewModel)DataContext).StartFromCommand}"
+                                CommandParameter="{Binding}"
+                                Click="OnStarterPicked">
+                          <StackPanel Spacing="3">
+                            <TextBlock Text="{Binding Name}" FontSize="12" />
+                            <Border Height="12" CornerRadius="3" Background="{Binding Gradient}"
+                                    BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1" />
+                          </StackPanel>
+                        </Button>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+
           <Button DockPanel.Dock="Bottom" Classes="block" Content="New palette" Margin="0,8,0,0"
                   Command="{Binding AddPaletteCommand}"
                   IsEnabled="{Binding CanAdd}"

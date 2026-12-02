@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -31,7 +32,10 @@ public partial class PaletteEditorDialog : Window
     /// <summary>Opens the editor on one controller's palettes and waits for it to close.</summary>
     /// <returns>True when something was saved, so the caller knows to read the palettes again.</returns>
     public static async Task<bool> ShowAsync(
-        Window owner, LedBalloonProject project, DeviceViewModel device)
+        Window owner,
+        LedBalloonProject project,
+        DeviceViewModel device,
+        IReadOnlyList<PaletteStarter>? builtIns = null)
     {
         ArgumentNullException.ThrowIfNull(project);
 
@@ -40,7 +44,8 @@ public partial class PaletteEditorDialog : Window
         var model = new PaletteEditorViewModel(
             project,
             device,
-            slot => ColorPickerDialog.ShowAsync(dialog, Slot(slot)));
+            slot => ColorPickerDialog.ShowAsync(dialog, Slot(slot)),
+            builtIns);
 
         dialog.DataContext = model;
 
@@ -107,4 +112,13 @@ public partial class PaletteEditorDialog : Window
     }
 
     private void OnCancel(object? sender, RoutedEventArgs e) => Close();
+
+    /// <summary>Closes the list of built-ins once one is picked, so the copy is in view.</summary>
+    private void OnStarterPicked(object? sender, RoutedEventArgs e)
+    {
+        if (this.FindControl<Button>("StartFrom")?.Flyout is { } flyout)
+        {
+            flyout.Hide();
+        }
+    }
 }

@@ -38,12 +38,19 @@ public sealed partial class PaletteEditorViewModel : ObservableObject
     public PaletteEditorViewModel(
         LedBalloonProject project,
         DeviceViewModel device,
-        Func<PaletteStopRow, Task>? pickColor = null)
+        Func<PaletteStopRow, Task>? pickColor = null,
+        IReadOnlyList<PaletteStarter>? builtIns = null)
     {
         _project = project ?? throw new ArgumentNullException(nameof(project));
         _device = device ?? throw new ArgumentNullException(nameof(device));
         _pickColor = pickColor;
+        BuiltIns = builtIns ?? [];
     }
+
+    /// <summary>The controller's built-in gradients, any of which a new palette can start from.</summary>
+    public IReadOnlyList<PaletteStarter> BuiltIns { get; }
+
+    public bool HasBuiltIns => BuiltIns.Count > 0;
 
     /// <summary>Which controller's palettes these are, for the heading.</summary>
     public string ControllerName => _device.DisplayName;
@@ -265,20 +272,50 @@ public sealed partial class PaletteEditorViewModel : ObservableObject
             return;
         }
 
-        int slot = Palettes.Count;
-
-        Palettes.Add(new PaletteChoice(
-            slot,
-            CustomPaletteCopier.IdForSlot(slot),
+        Add(
             null,
             [
                 new PaletteStop(0, new RgbColor(255, 0, 0)),
                 new PaletteStop(255, new RgbColor(0, 0, 255)),
-            ]));
+            ]);
+
+        Status = "New palette. It is not on the controller until you save.";
+    }
+
+    /// <summary>
+    /// A new palette that begins as a copy of a built-in one, to change from there.
+    /// <para>
+    /// The built-ins cannot be edited - they are firmware - so "Icefire, but warmer at the top" was
+    /// a palette rebuilt by hand from nothing, one colour at a time, starting from red and blue.
+    /// </para>
+    /// </summary>
+    [RelayCommand]
+    private void StartFrom(PaletteStarter? from)
+    {
+        if (from is null)
+        {
+            return;
+        }
+
+        if (!CanAdd)
+        {
+            Status = $"A controller holds at most {CustomPaletteCopier.MaxSlots} palettes.";
+            return;
+        }
+
+        Add($"{from.Name} copy", [.. from.Stops.OrderBy(s => s.Position).Take(CustomPaletteFile.MaxStops)]);
+
+        Status = $"A copy of {from.Name}. It is not on the controller until you save.";
+    }
+
+    private void Add(string? name, IReadOnlyList<PaletteStop> stops)
+    {
+        int slot = Palettes.Count;
+
+        Palettes.Add(new PaletteChoice(slot, CustomPaletteCopier.IdForSlot(slot), name, stops));
 
         OnPropertyChanged(nameof(CanAdd));
         Chosen = Palettes[^1];
-        Status = "New palette. It is not on the controller until you save.";
     }
 
     /// <summary>Writes the open palette to the controller and its name to the project.</summary>
@@ -379,6 +416,14 @@ public sealed partial class PaletteEditorViewModel : ObservableObject
             GradientStops = stops,
         };
     }
+}
+
+/// <summary>A built-in palette a new one can start from: its name and its colours.</summary>
+public sealed record PaletteStarter(string Name, IReadOnlyList<PaletteStop> Stops)
+{
+    public IBrush Gradient => PaletteEditorViewModel.GradientOf(new WledPalette { Stops = [.. Stops] });
+
+    public override string ToString() => Name;
 }
 
 /// <summary>One of a controller's own palettes, as a row in the list.</summary>

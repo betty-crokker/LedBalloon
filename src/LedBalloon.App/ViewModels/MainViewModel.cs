@@ -7451,6 +7451,46 @@ public sealed partial class MainViewModel : ViewModelBase
     [ObservableProperty]
     private IReadOnlyDictionary<string, IReadOnlyDictionary<int, WledPalette>>? _palettes;
 
+    /// <summary>
+    /// The controller's built-in gradients, for a new palette of its own to start from.
+    /// <para>
+    /// Taken from what the controller reported rather than from a table here, so it is the colours
+    /// that box actually shows: for a gradient palette like Icefire palx serves the firmware's own
+    /// stops, seven of them, not samples. The palettes made from the segment's colour boxes and
+    /// Random Cycle are left out - they have no colours of their own to copy - and so are the
+    /// controller's own custom ones, which are already editable where they are.
+    /// </para>
+    /// </summary>
+    public IReadOnlyList<PaletteStarter> BuiltInPalettesFor(DeviceViewModel device)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+
+        if (device.DeviceKey is not { } key ||
+            Palettes is null ||
+            !Palettes.TryGetValue(key, out IReadOnlyDictionary<int, WledPalette>? gradients))
+        {
+            return [];
+        }
+
+        var starters = new List<PaletteStarter>();
+
+        for (int id = 0; id < device.Palettes.Count; id++)
+        {
+            string name = device.Palettes[id];
+
+            if (name.StartsWith('*') || name is "Default" ||
+                !gradients.TryGetValue(id, out WledPalette? gradient) ||
+                gradient.Placeholders.Count > 0 || gradient.Stops.Count < 2)
+            {
+                continue;
+            }
+
+            starters.Add(new PaletteStarter(name, gradient.Stops));
+        }
+
+        return [.. starters.OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase)];
+    }
+
     /// <summary>Each controller's custom palette files, lowest slot first, for copying between them.</summary>
     private IReadOnlyDictionary<string, List<byte[]>> _paletteFiles =
         new Dictionary<string, List<byte[]>>(StringComparer.OrdinalIgnoreCase);

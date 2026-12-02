@@ -45,7 +45,8 @@ public partial class SegmentEditorDialog : Window
         // this has closed, and a stale owner would be a window parented to something that is gone.
         viewModel.ShowColorPicker = slot => ColorPickerDialog.ShowAsync(dialog, slot);
         viewModel.ShowPaletteEditor = device =>
-            PaletteEditorDialog.ShowAsync(dialog, viewModel.Project, device);
+            PaletteEditorDialog.ShowAsync(
+                dialog, viewModel.Project, device, viewModel.BuiltInPalettesFor(device));
 
         try
         {
