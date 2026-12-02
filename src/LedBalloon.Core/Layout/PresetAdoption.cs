@@ -130,7 +130,12 @@ public static class PresetAdoption
                 continue;
             }
 
-            scene.Segments[run.Id] = SceneResolver.Describe(best);
+            SceneEntry adopted = SceneResolver.Describe(best);
+
+            // The controller's number for one of its own palettes, which means nothing anywhere
+            // else; the scene keeps the house's.
+            adopted.Palette = project.PaletteFromController(key, adopted.Palette);
+            scene.Segments[run.Id] = adopted;
 
             if (covered < run.Count)
             {

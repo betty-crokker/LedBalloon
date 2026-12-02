@@ -54,9 +54,9 @@
       </StackPanel>
 
       <StackPanel DockPanel.Dock="Top" Spacing="2" Margin="0,0,0,10">
-        <TextBlock Classes="panelTitle" Text="{Binding ControllerName, StringFormat='Palettes on {0}'}" />
+        <TextBlock Classes="panelTitle" Text="The house's palettes" />
         <TextBlock Classes="hint"
-                   Text="Palettes this controller holds of its own. The built-in ones are part of its firmware and cannot be changed." />
+                   Text="These are the same on every controller. Each one is put on a controller the first time something there uses it. The built-in palettes are part of the firmware and cannot be changed, but a new palette can start as a copy of one." />
       </StackPanel>
 
       <TextBlock DockPanel.Dock="Bottom" Classes="hint" Margin="0,8,0,0"
@@ -68,11 +68,10 @@
         <!-- The list down the side rather than a dropdown, because this window is about the set of
              them: which exist, what each is for, and which one is being changed. -->
         <DockPanel Grid.Column="0">
-          <!-- Only the last one can go. WLED reads palette0 upward and stops at the first file
-               missing, so removing one from the middle would orphan everything above it; its own
-               UI offers "remove last" and nothing else for the same reason. -->
-          <Button DockPanel.Dock="Bottom" Classes="block" Content="Remove the last one" Margin="0,6,0,0"
-                  Click="OnRemoveLast"
+          <!-- Any one that nothing uses. It is the house's list now, not a controller's files, so
+               WLED's rule that only the last file can go does not reach it. -->
+          <Button DockPanel.Dock="Bottom" Classes="block" Content="Remove this palette" Margin="0,6,0,0"
+                  Click="OnRemove"
                   IsEnabled="{Binding CanRemoveChosen}"
                   AutomationProperties.AutomationId="PaletteRemove" />
 

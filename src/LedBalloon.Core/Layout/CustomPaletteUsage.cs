@@ -98,6 +98,37 @@ public static class CustomPaletteUsage
     }
 
     /// <summary>
+    /// Every look and scene anywhere in the house that uses one of the house's palettes.
+    /// </summary>
+    /// <remarks>
+    /// The whole house rather than one controller, because a house palette is the same palette on
+    /// every box - which is the point of it.
+    /// </remarks>
+    public static IReadOnlyList<PaletteUse> FindInHouse(LedBalloonProject project, int paletteId)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+
+        string[] looks =
+        [
+            .. project.Looks
+                .Where(look => look.Palette == paletteId)
+                .Select(look => look.Name)
+                .Order(StringComparer.CurrentCultureIgnoreCase),
+        ];
+
+        string[] scenes =
+        [
+            .. project.Scenes
+                .Where(scene => scene.Segments.Values.Any(entry =>
+                    entry.LookId is null && entry.Palette == paletteId))
+                .Select(scene => scene.Name),
+        ];
+
+        return [.. looks.Select(name => new PaletteUse(PaletteUseKind.Look, name))
+            .Concat(scenes.Select(name => new PaletteUse(PaletteUseKind.Scene, name)))];
+    }
+
+    /// <summary>
     /// What to tell somebody about to change it, or empty when it reaches only one place.
     /// </summary>
     /// <remarks>

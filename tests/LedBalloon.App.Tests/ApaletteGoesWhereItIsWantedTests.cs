@@ -1,23 +1,19 @@
-using System.Text;
 using LedBalloon.App.ViewModels;
+using LedBalloon.Core;
 using LedBalloon.Core.Layout;
 using Xunit;
 
 namespace LedBalloon.App.Tests;
 
 /// <summary>
-/// Picking, on one controller, a palette that lives on the other.
+/// The house's palettes: taken in from the controllers once, the same on every controller, and put
+/// on a controller the moment something there uses one.
 /// <para>
-/// Which box a gradient's file sits on is not something anybody making a house look nice should
-/// have to think about, and WLED gives no help at all: a segment asking for a custom palette its
-/// controller does not hold falls silently back to palette 0, so the run comes out plain with
-/// nothing said about it.
-/// </para>
-/// <para>
-/// The copier itself has been tested against a stand-in and, on 2026-10-01, against the house: a
-/// gradient that was id 255 on North arrived on South as 254, byte for byte, and the firmware
-/// reported all sixteen expanded stops at that id. What had no test at all was this half - the row
-/// in the picker that offers it and the copy that happens when somebody chooses it.
+/// WLED keeps a custom palette as a file on one box and knows it only by its slot, counted down from
+/// 255 - so "254" was a different gradient on every controller, a scene saying 254 meant whatever
+/// the box it landed on held, and a palette made on North had to be copied to South by hand before
+/// South could show it. A segment asking for a palette its controller does not hold falls silently
+/// back to palette 0, with nothing said.
 /// </para>
 /// </summary>
 [Collection(UiThreadCollection.Name)]
@@ -34,96 +30,109 @@ public class ApaletteGoesWhereItIsWantedTests(UiThreadFixture ui) : IDisposable
     private const string Icicles = """{"palette":[0,"000000",1,"0000ff",129,"ffffff",255,"870000"]}""";
 
     [Fact]
-    public void One_the_other_controller_has_is_offered_here() => ui.Run(async () =>
+    public void Each_palette_the_controllers_hold_is_taken_in_once() => ui.Run(async () =>
     {
-        (MainViewModel app, _, _) = await HouseAsync();
+        (MainViewModel app, _, _) = await HouseAsync(named: true);
 
-        app.SelectedSegment = app.Project.Segments.Single(s => s.ControllerKey == South);
+        // Icicles is on both boxes, under a different number on each; it is one palette.
+        Assert.Equal(2, app.Project.Palettes.Count);
+        Assert.Contains(app.Project.Palettes, p => p.Name == "Fireworks");
+        Assert.All(app.Project.Palettes, p => Assert.True(HousePalettes.IsHouse(p.Id)));
 
-        PaletteOption row = app.SegmentPalettes.Single(o => o.Kind == PaletteKind.Elsewhere);
-
-        // Its gradient travels with it, so the row is not a bare name for something nobody can see.
-        Assert.NotNull(row.Gradient);
-        Assert.Equal(Fireworks, Encoding.UTF8.GetString(row.Content!));
+        // Taking them in is a change to the layout, which has to be saved to reach every controller.
+        Assert.True(app.HasUnsavedChanges);
     });
 
     [Fact]
-    public void One_this_controller_already_has_is_not_offered_twice() => ui.Run(async () =>
+    public void Every_controller_is_offered_the_same_ones() => ui.Run(async () =>
     {
         (MainViewModel app, _, _) = await HouseAsync();
 
-        app.SelectedSegment = app.Project.Segments.Single(s => s.ControllerKey == South);
+        int[] HouseRows() =>
+            [.. app.SegmentPalettes.Where(o => HousePalettes.IsHouse(o.Id)).Select(o => o.Id)];
 
-        // Icicles is on both, under a different id on each. Offering it as something from elsewhere
-        // would be offering a copy of a palette this box is already holding.
-        Assert.DoesNotContain(
-            app.SegmentPalettes.Where(o => o.Kind == PaletteKind.Elsewhere),
-            o => Encoding.UTF8.GetString(o.Content!) == Icicles);
+        app.SelectedSegment = app.Project.Segments.Single(s => s.ControllerKey == North);
+        int[] onNorth = HouseRows();
+
+        app.SelectedSegment = app.Project.Segments.Single(s => s.ControllerKey == South);
+        int[] onSouth = HouseRows();
+
+        Assert.Equal(2, onNorth.Length);
+        Assert.Equal(onNorth, onSouth);
     });
 
     [Fact]
-    public void Picking_it_writes_it_here_and_lands_on_the_id_it_got_here() => ui.Run(async () =>
+    public void A_scene_that_named_a_controller_number_names_the_house_palette() => ui.Run(async () =>
+    {
+        (MainViewModel app, _, _) = await HouseAsync(beforeLoading: app =>
+        {
+            // 255 on North is Fireworks; 255 on South is Icicles. The same number, two palettes.
+            var scene = new Scene { Name = "Fall", UnlistedSegmentsOff = false };
+            scene.Segments["porch"] = new SceneEntry { Effect = 1, Palette = 255 };
+            scene.Segments["roof"] = new SceneEntry { Effect = 1, Palette = 255 };
+            app.Project.Scenes.Add(scene);
+        });
+
+        Scene fall = Assert.Single(app.Project.Scenes);
+        int fireworks = app.Project.Palettes.Single(p => p.IsIn(System.Text.Encoding.UTF8.GetBytes(Fireworks))).Id;
+        int icicles = app.Project.Palettes.Single(p => p.IsIn(System.Text.Encoding.UTF8.GetBytes(Icicles))).Id;
+
+        Assert.Equal(fireworks, fall.Segments["porch"].Palette);
+        Assert.Equal(icicles, fall.Segments["roof"].Palette);
+    });
+
+    [Fact]
+    public void Picking_one_this_controller_lacks_puts_it_there_and_sends_its_number_there() => ui.Run(async () =>
     {
         (MainViewModel app, _, FakeController south) = await HouseAsync();
 
+        int fireworks = app.Project.Palettes.Single(p => p.IsIn(System.Text.Encoding.UTF8.GetBytes(Fireworks))).Id;
+
+        app.MasterOn = true;
         app.SelectedSegment = app.Project.Segments.Single(s => s.ControllerKey == South);
-        app.SegmentPaletteChoice = app.SegmentPalettes.Single(o => o.Kind == PaletteKind.Elsewhere);
+        app.SegmentPaletteChoice = app.SegmentPalettes.Single(o => o.Id == fireworks);
 
-        await Settled(app);
-
-        // South held one already, so this is its second: slot 1, which answers to 254. On North the
-        // same gradient is slot 0 and answers to 255. The id is a position in each box's own list
-        // and carrying a palette almost never leaves it alone.
-        Assert.Equal(Fireworks, Encoding.UTF8.GetString(south.Files["palette1.json"]));
-        Assert.Equal(254, app.SegmentPaletteChoice?.Id);
-        Assert.Equal(PaletteKind.Palette, app.SegmentPaletteChoice?.Kind);
-    });
-
-    [Fact]
-    public void And_goes_to_the_handler_that_makes_the_controller_notice() => ui.Run(async () =>
-    {
-        (MainViewModel app, _, FakeController south) = await HouseAsync();
-
-        app.SelectedSegment = app.Project.Segments.Single(s => s.ControllerKey == South);
-        app.SegmentPaletteChoice = app.SegmentPalettes.Single(o => o.Kind == PaletteKind.Elsewhere);
-
-        await Settled(app);
-
-        // /edit writes the file and stops there, leaving the firmware none the wiser and the segment
-        // falling back to palette 0 with nothing said. Measured on 0.15.3, and the reason this
-        // assertion exists twice.
-        Assert.Contains("upload", south.Uploads);
-    });
-
-    [Fact]
-    public void The_name_travels_with_it_because_the_name_was_the_only_part_that_was_ours()
-        => ui.Run(async () =>
-    {
-        (MainViewModel app, _, _) = await HouseAsync();
-
-        // WLED knows a custom palette only by a number counted down from 255, so what it is called
-        // lives in the project - and a palette that arrives nameless is "Custom 1" to whoever
-        // carried it over.
-        app.Project.NamePalette(North, 255, "Fireworks");
-
-        app.SelectedSegment = app.Project.Segments.Single(s => s.ControllerKey == South);
-        app.SegmentPaletteChoice = app.SegmentPalettes.Single(o => o.Kind == PaletteKind.Elsewhere);
-
-        await Settled(app);
-
-        Assert.Equal("Fireworks", app.Project.NameForPalette(South, 254));
-    });
-
-    /// <summary>Waits for the copy, the reload and the refill, which run off the dispatcher.</summary>
-    private static async Task Settled(MainViewModel app)
-    {
-        for (int tries = 0; tries < 60 && app.SegmentPaletteChoice?.Kind != PaletteKind.Palette; tries++)
+        // South held one already, so this is its second: slot 1, which answers to 254 there.
+        for (int tries = 0; tries < 60 && !south.Files.ContainsKey("palette1.json"); tries++)
         {
             await Task.Delay(50);
         }
+
+        Assert.Equal(Fireworks.Replace(" ", string.Empty, StringComparison.Ordinal),
+            System.Text.Encoding.UTF8.GetString(south.Files["palette1.json"]));
+
+        // Through the handler that makes the controller notice: /edit writes the file and stops
+        // there, and the segment falls back to palette 0 with nothing said. Measured on 0.15.3.
+        Assert.Contains("upload", south.Uploads);
+
+        Assert.True(await WaitFor(() => south.Posts.Any(p => p.Contains("\"pal\":254", StringComparison.Ordinal))),
+            string.Join(" | ", south.Posts));
+
+        // And never the house number, which means nothing to a controller.
+        Assert.DoesNotContain(south.Posts, p => p.Contains($"\"pal\":{fireworks}", StringComparison.Ordinal));
+
+        // While the picker goes on saying which of the house's palettes it is.
+        Assert.Equal(fireworks, app.SegmentPaletteChoice?.Id);
+    });
+
+    private static async Task<bool> WaitFor(Func<bool> condition)
+    {
+        for (int tries = 0; tries < 60; tries++)
+        {
+            if (condition())
+            {
+                return true;
+            }
+
+            await Task.Delay(50);
+        }
+
+        return condition();
     }
 
-    private async Task<(MainViewModel App, FakeController North, FakeController South)> HouseAsync()
+    private async Task<(MainViewModel App, FakeController North, FakeController South)> HouseAsync(
+        bool named = false,
+        Action<MainViewModel>? beforeLoading = null)
     {
         FakeController north = FakeController.Start(["Solid"], null, null, North);
         FakeController south = FakeController.Start(["Solid"], null, null, South);
@@ -144,6 +153,14 @@ public class ApaletteGoesWhereItIsWantedTests(UiThreadFixture ui) : IDisposable
             Id = "roof", Name = "Roofline", ControllerKey = South,
             Output = 1, Count = 5, SegmentId = 0,
         });
+
+        if (named)
+        {
+            // What the house called it back when names were kept per controller.
+            app.Project.NamePalette(North, 255, "Fireworks");
+        }
+
+        beforeLoading?.Invoke(app);
 
         await app.AddDeviceAsync(north.Host, null);
         await app.AddDeviceAsync(south.Host, null);

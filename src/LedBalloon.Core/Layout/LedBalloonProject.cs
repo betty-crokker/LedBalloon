@@ -39,8 +39,13 @@ public sealed class LedBalloonProject
     /// bump matters because an older build would read a 3, understand no brightness at all, and
     /// write the scene back without one.
     /// </para>
+    /// <para>
+    /// 4 keeps the house's custom palettes in the layout and has scenes and looks refer to them by a
+    /// house number from 1000 up. An older build would send that number to a controller as it is,
+    /// which means nothing there, and would drop the palettes when it wrote the file back.
+    /// </para>
     /// </summary>
-    public const int CurrentSchema = 3;
+    public const int CurrentSchema = 4;
 
     /// <summary>The first schema that mirrors rather than slices.</summary>
     public const int MirroredSchema = 2;
@@ -92,7 +97,30 @@ public sealed class LedBalloonProject
     [JsonPropertyName("scenes")] public List<Scene> Scenes { get; set; } = [];
 
     /// <summary>
-    /// What this house calls each controller's own uploaded palettes.
+    /// The house's own palettes, the same on every controller. See <see cref="HousePalette"/>.
+    /// </summary>
+    [JsonPropertyName("palettes")] public List<HousePalette> Palettes { get; set; } = [];
+
+    /// <summary>
+    /// Each controller's palette files as last read, so a palette number read off a controller can
+    /// be turned into the house's. Not part of the file: it is what the controllers hold right now.
+    /// </summary>
+    [JsonIgnore]
+    public IReadOnlyDictionary<string, List<byte[]>>? ControllerPaletteFiles { get; set; }
+
+    /// <summary>A palette number read off a controller, as this house means it.</summary>
+    public int? PaletteFromController(string? controllerKey, int? paletteId) =>
+        HousePalettes.ToHouse(
+            this,
+            controllerKey is not null && ControllerPaletteFiles is { } all &&
+            all.TryGetValue(controllerKey, out List<byte[]>? files)
+                ? files
+                : null,
+            paletteId);
+
+    /// <summary>
+    /// What this house called each controller's own uploaded palettes, before they were the house's.
+    /// Read once, to name them as they are taken in, and empty after that.
     /// </summary>
     /// <remarks>
     /// Kept here because there is nowhere on the controller to keep it. WLED stores a custom palette

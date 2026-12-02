@@ -204,12 +204,6 @@ public sealed record PaletteOption(int Id, string Name, IBrush? Gradient)
     public byte[]? Content { get; init; }
 
     /// <summary>
-    /// For one held elsewhere, its name without the "(on South)" the list adds - which is what it
-    /// should be called once it is here too.
-    /// </summary>
-    public string? CarriedName { get; init; }
-
-    /// <summary>
     /// True for the palettes WLED builds out of the segment's own color slots rather than from a
     /// stored gradient - "* Colors 1&amp;2" is c1, c1, c2, c2. Their swatches have to be redrawn
     /// when a color box changes, because the swatch is the only place the recipe becomes visible.
@@ -310,12 +304,9 @@ public sealed partial class MainViewModel : ViewModelBase
 
         if (await show(device))
         {
-            // Read again from the controller, because a palette that was just written is a gradient
-            // every swatch and both previews draw with.
-            await LoadPalettesAsync();
-
-            RefreshSegmentPickers(SelectedSegment);
-            AfterProjectChanged("Palettes changed.");
+            // Drawn again from the house's palettes, which every swatch and both previews use.
+            RebuildPaletteGradients();
+            AfterProjectChanged("Palettes changed. Save to keep them in the house.");
         }
     }
 
@@ -1636,6 +1627,11 @@ public sealed partial class MainViewModel : ViewModelBase
             // layout that already agreed with its wiring it lands on the same numbers.
             HasUnsavedChanges = false;
 
+            // Except for palettes the controllers hold that this layout does not know yet, which
+            // are taken in now that there is a layout to take them into - and that is a change.
+            TakeInControllerPalettes();
+            RebuildPaletteGradients();
+
             // The scenes those ids named belong to the project just thrown away.
             _editedScenes.Clear();
 
@@ -2545,13 +2541,11 @@ public sealed partial class MainViewModel : ViewModelBase
 
                 WledPreset preset = ScenePublisher.BuildFor(Project, scene, key);
 
-                // Before the comparison, not after: a palette landing in a different slot here
+                // The house's palettes put on this controller and the preset pointed at where they
+                // sit here. Before the comparison, not after: a palette landing in a different slot
                 // changes the preset, and comparing the un-remapped one would call it unchanged.
-                string[] sources = [.. Devices
-                    .Where(d => !string.Equals(d.Host, device.Host, StringComparison.OrdinalIgnoreCase))
-                    .Select(d => d.Host)];
-
-                if (await ScenePublisher.CarryPalettesAsync(sources, device.Host, preset) > 0)
+                if (await HousePalettes.ToControllerAsync(
+                        Project, device.Host, await FilesOnAsync(device), preset.Segments) > 0)
                 {
                     anyPalettes = true;
                 }
@@ -4370,14 +4364,78 @@ public sealed partial class MainViewModel : ViewModelBase
     /// reading of that comes back over the socket. Waiting for it meant the edit made straight after
     /// switching the house on was held as though the house were still dark.
     /// </remarks>
-    private static void PostAndNote(DeviceViewModel device, WledState patch)
+    private void PostAndNote(DeviceViewModel device, WledState patch)
     {
         if (patch.On is { } power)
         {
             device.NotePowerSent(power);
         }
 
-        device.Device.Post(patch);
+        if (patch.Segments?.Any(s => HousePalettes.IsHouse(s.Palette)) != true ||
+            device.DeviceKey is not { } key)
+        {
+            device.Device.Post(patch);
+            return;
+        }
+
+        // A house palette's number means nothing to the controller, so it is turned into that
+        // controller's own on the way out. A copy, because the patch itself is also what the scene
+        // records, and the scene keeps the house number.
+        WledState outgoing = patch.Clone();
+
+        if (_paletteFiles.TryGetValue(key, out List<byte[]>? known) &&
+            HousePalettes.TryToController(Project, known, outgoing.Segments))
+        {
+            device.Device.Post(outgoing);
+            return;
+        }
+
+        // Not on that controller yet, so it is written there first - the moment something on that
+        // box uses it, which is the only moment it is needed.
+        Dispatcher.UIThread.Post(async void () =>
+        {
+            try
+            {
+                List<byte[]> files = await FilesOnAsync(device);
+                await HousePalettes.ToControllerAsync(Project, device.Host, files, outgoing.Segments);
+                device.Device.Post(outgoing);
+                RebuildPaletteGradients();
+            }
+            catch (Exception ex) when (ex is WledException or HttpRequestException or TaskCanceledException)
+            {
+                Status = $"Could not put that palette on {device.DisplayName}: {ex.Message}";
+            }
+        });
+    }
+
+    /// <summary>
+    /// A controller's palette files, read from it if they have not been yet. Placing a palette adds
+    /// to the list, so it stays what the controller holds.
+    /// </summary>
+    /// <remarks>
+    /// Never guessed at. A palette goes into the next free slot, and a list taken to be empty
+    /// because it was never read would put it in slot 0 - over whatever that controller already had
+    /// there.
+    /// </remarks>
+    private async Task<List<byte[]>> FilesOnAsync(DeviceViewModel device)
+    {
+        string key = device.DeviceKey ?? throw new WledException($"{device.DisplayName} has not said who it is.");
+
+        if (_paletteFiles.TryGetValue(key, out List<byte[]>? files))
+        {
+            return files;
+        }
+
+        using var client = new WledFileSystemClient(device.Host);
+        files = await CustomPaletteCopier.ReadAllAsync(client);
+
+        var updated = new Dictionary<string, List<byte[]>>(_paletteFiles, StringComparer.OrdinalIgnoreCase)
+        {
+            [key] = files,
+        };
+
+        _paletteFiles = updated;
+        return files;
     }
 
     /// <summary>Merges a patch into whatever is already waiting for that controller.</summary>
@@ -4669,73 +4727,6 @@ public sealed partial class MainViewModel : ViewModelBase
         finally
         {
             _suppressPush = false;
-        }
-    }
-
-    /// <summary>
-    /// Palettes the rest of the house has and this controller does not.
-    /// </summary>
-    /// <remarks>
-    /// Offered here so that which box a file sits on stays the app's problem. Picking one writes it
-    /// to this controller first and then uses the id it lands on, which is not the id it had on the
-    /// other box - custom palettes are numbered by position in each controller's own file list.
-    /// </remarks>
-    private IEnumerable<PaletteOption> Elsewhere(string? controllerKey)
-    {
-        if (controllerKey is not { Length: > 0 } key ||
-            !_paletteFiles.TryGetValue(key, out List<byte[]>? here))
-        {
-            yield break;
-        }
-
-        var seen = new List<byte[]>(here);
-
-        foreach ((string other, List<byte[]> theirs) in _paletteFiles)
-        {
-            if (string.Equals(other, key, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            for (int slot = 0; slot < theirs.Count; slot++)
-            {
-                byte[] gradient = theirs[slot];
-
-                // Byte for byte, the same test the copier uses, so a palette already carried across
-                // is recognised rather than offered as if it were somewhere else.
-                if (seen.Any(x => x.AsSpan().SequenceEqual(gradient)))
-                {
-                    continue;
-                }
-
-                seen.Add(gradient);
-
-                int id = CustomPaletteCopier.IdForSlot(slot);
-                string called = Project.NameForPalette(other, id)
-                    ?? DeviceFor(other)?.Device.PaletteName(id)
-                    ?? $"Custom {slot}";
-
-                // Said where it lives. Without it South's "Custom 0" offered on North sat beside
-                // North's own "Custom 0" as the same words, and picking it copies it across - which
-                // is a different thing from picking one this controller already has.
-                string name = DeviceFor(other)?.DisplayName is { Length: > 0 } box
-                    ? $"{called} (on {box})"
-                    : called;
-
-                yield return new PaletteOption(
-                    -3,
-                    name,
-                    GradientOf(
-                        new WledPalette { Stops = [.. CustomPaletteFile.Parse(gradient)] },
-                        RgbColor.White,
-                        RgbColor.Black,
-                        RgbColor.Black))
-                {
-                    Kind = PaletteKind.Elsewhere,
-                    Content = gradient,
-                    CarriedName = called,
-                };
-            }
         }
     }
 
@@ -5668,12 +5659,37 @@ public sealed partial class MainViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Deals with the two rows that are not a palette: one from elsewhere, and the invitation.
+    /// A house palette has been saved in the editor: any controller holding the colours it had
+    /// before is given the new ones in the same place, so every preset there already pointing at it
+    /// shows the change.
     /// </summary>
     /// <remarks>
-    /// Both end the same way - read the controller's palettes again and pick whatever is now the
-    /// right one - because both may have changed what it holds. If neither did, the picker goes
-    /// back to the palette it was on rather than being left on a row that means nothing.
+    /// Only those. A controller that has never been given it gets it the first time something there
+    /// uses it, which is the only time it is needed - writing it everywhere now would spend flash
+    /// and slots on boxes that may never show it.
+    /// </remarks>
+    public async Task PaletteSavedAsync(HousePalette palette, IReadOnlyList<PaletteStop>? was)
+    {
+        ArgumentNullException.ThrowIfNull(palette);
+
+        if (was is not null && !HousePalettes.Same(was, palette.Gradient))
+        {
+            foreach (DeviceViewModel device in Devices.Where(d => d.DeviceKey is not null))
+            {
+                await HousePalettes.ReplaceAsync(device.Host, was, palette, await FilesOnAsync(device));
+            }
+        }
+
+        HasUnsavedChanges = true;
+        RebuildPaletteGradients();
+    }
+
+    /// <summary>
+    /// "Make a new palette": opens the editor, and wears the palette it made, if it made one.
+    /// </summary>
+    /// <remarks>
+    /// Otherwise the picker goes back to the palette it was on rather than being left on a row that
+    /// means nothing.
     /// </remarks>
     private async Task TakeOnAsync(PaletteOption asked, PaletteOption? back)
     {
@@ -5683,35 +5699,18 @@ public sealed partial class MainViewModel : ViewModelBase
         }
 
         int? landed = null;
+        HashSet<int> before = [.. Project.Palettes.Select(p => p.Id)];
 
-        try
+        if (asked.Kind == PaletteKind.Create && ShowPaletteEditor is { } show && await show(device))
         {
-            IsBusy = true;
+            AfterProjectChanged("Palettes changed. Save to keep them in the house.");
 
-            if (asked.Kind == PaletteKind.Elsewhere && asked.Content is { Length: > 0 } gradient)
-            {
-                landed = await CustomPaletteCopier.EnsureAsync(device.Host, gradient);
-
-                // The name travels with it, since the name is the only part that was ever ours.
-                string carried = asked.CarriedName ?? asked.Name;
-                Project.NamePalette(device.DeviceKey, landed.Value, carried);
-                Status = $"'{carried}' is on {device.DisplayName} now.";
-            }
-            else if (asked.Kind == PaletteKind.Create && ShowPaletteEditor is { } show)
-            {
-                await show(device);
-            }
-        }
-        catch (Exception ex) when (ex is WledException or HttpRequestException or TaskCanceledException)
-        {
-            Status = $"Could not put that palette on {device.DisplayName}.";
-        }
-        finally
-        {
-            IsBusy = false;
+            landed = Project.Palettes.Select(p => p.Id).LastOrDefault(id => !before.Contains(id)) is var made and > 0
+                ? made
+                : null;
         }
 
-        await LoadPalettesAsync();
+        RebuildPaletteGradients();
 
         _suppressPush = true;
         try
@@ -6190,42 +6189,19 @@ public sealed partial class MainViewModel : ViewModelBase
                 choices.Add(new PaletteOption(i, device.Palettes[i], SwatchFor(i)));
             }
 
-            // The controller's own uploaded palettes, which its name list leaves out. They are
-            // known only because the gradients were read separately, so that is what names them.
-            // WLED numbers them down from 255, so they are nowhere near the end of the named ones.
-            //
-            // Kept as a group of their own after the built-ins, in slot order, rather than sorted
-            // into the alphabet: "Custom 0" and "Custom 1" filed among the C's, with another
-            // controller's "Custom 0" at the foot of the list, read as one palette shown twice and
-            // the other one missing.
-            List<PaletteOption> ownMade = [];
-
-            if (gradients is not null)
-            {
-                // Only the slots with a file behind them. A controller can go on reporting a palette
-                // whose file has gone until it restarts - North reported three with two files - and
-                // that one disappears the next time the power blinks.
-                int? files = segment.ControllerKey is { } held &&
-                             _paletteFiles.TryGetValue(held, out List<byte[]>? onBox)
-                    ? onBox.Count
-                    : null;
-
-                foreach (int id in gradients.Keys
-                    .Where(id => id >= device.Palettes.Count)
-                    .Where(id => files is not { } count || 255 - id < count)
-                    .OrderByDescending(id => id))
-                {
-                    // By the name the project gave it where there is one. The slot number is all the
-                    // controller knows, and it is not the palette's name: North's "Custom 1" copied
-                    // onto North Lower lands in that box's first slot, and showing it there as
-                    // "Custom 0" made the palette that had just been picked look as if it had vanished.
-                    string name = Project.NameForPalette(segment.ControllerKey, id) is { Length: > 0 } given
-                        ? given
-                        : device.Device.PaletteName(id);
-
-                    ownMade.Add(new PaletteOption(id, name, SwatchFor(id)));
-                }
-            }
+            // The house's own palettes, the same list whichever controller this run is on. Not the
+            // controller's files: those are only where a house palette has been put so far, and
+            // listing them by slot is what had "Custom 0" meaning a different gradient on each box,
+            // with another controller's palettes tacked on the end under the same names. Kept as a
+            // group after the built-ins, in the order they were made, rather than sorted in among
+            // them.
+            List<PaletteOption> ownMade =
+            [
+                .. Project.Palettes.Select(p => new PaletteOption(
+                    p.Id,
+                    p.Name,
+                    GradientOf(new WledPalette { Stops = p.Gradient }, slot(0), slot(1), slot(2)))),
+            ];
 
             // Two groups: the ones made out of the segment's own colors, then the gradients. The
             // first group answers to the color boxes rather than to anything in this list, which is
@@ -6278,11 +6254,6 @@ public sealed partial class MainViewModel : ViewModelBase
                 SegmentPalettes.Add(option);
             }
 
-            foreach (PaletteOption option in Elsewhere(segment.ControllerKey))
-            {
-                SegmentPalettes.Add(option);
-            }
-
             SegmentPalettes.Add(new PaletteOption(-2, "Make a new palette...", null)
             {
                 Kind = PaletteKind.Create,
@@ -6302,7 +6273,9 @@ public sealed partial class MainViewModel : ViewModelBase
                 SegmentEffectChoice = SegmentEffects.FirstOrDefault(o => o.Id == effect);
             }
 
-            if ((keepPalette ?? live?.Palette) is { } palette)
+            // As the house means it: a controller reporting its own number for a palette it holds
+            // is showing one of the house's, and that is the row to land on.
+            if ((keepPalette ?? Project.PaletteFromController(segment.ControllerKey, live?.Palette)) is { } palette)
             {
                 SegmentPaletteChoice = SegmentPalettes.FirstOrDefault(o => o.Id == palette);
             }
@@ -7544,9 +7517,26 @@ public sealed partial class MainViewModel : ViewModelBase
         return [.. starters.OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase)];
     }
 
-    /// <summary>Each controller's custom palette files, lowest slot first, for copying between them.</summary>
-    private IReadOnlyDictionary<string, List<byte[]>> _paletteFiles =
+    /// <summary>
+    /// Each controller's custom palette files, lowest slot first: what the house's palettes are
+    /// matched against on the way to a controller and on the way back from one.
+    /// </summary>
+    private IReadOnlyDictionary<string, List<byte[]>> _paletteFiles
+    {
+        get => _paletteFilesHeld;
+        set
+        {
+            _paletteFilesHeld = value;
+            Project.ControllerPaletteFiles = value;
+        }
+    }
+
+    private IReadOnlyDictionary<string, List<byte[]>> _paletteFilesHeld =
         new Dictionary<string, List<byte[]>>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>A layout loaded or reverted is given what the controllers hold, which is not in the file.</summary>
+    partial void OnProjectChanged(LedBalloonProject value) =>
+        value.ControllerPaletteFiles = _paletteFilesHeld;
 
     /// <summary>
     /// The timetable the controllers keep for themselves, one row per entry.
@@ -8722,10 +8712,88 @@ public sealed partial class MainViewModel : ViewModelBase
         // would never hear that the palettes arrived at all.
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
-            Palettes = byController;
+            _controllerGradients = byController;
             _paletteFiles = files;
-            RefreshSegmentPickers(SelectedSegment);
+
+            TakeInControllerPalettes();
+            RebuildPaletteGradients();
         });
+    }
+
+    /// <summary>
+    /// Takes every palette a controller holds that the house does not know yet into the house's
+    /// palettes - the ones from before palettes were the house's, and any uploaded through WLED's
+    /// own editor since.
+    /// </summary>
+    /// <remarks>
+    /// Only into a layout that has been loaded. At startup the palettes are read before the layout
+    /// is, and taking them into the empty one standing in for it would lose them the moment the real
+    /// one arrived - so this runs again once it has. It is a change to the layout, so it waits for
+    /// Save like any other.
+    /// </remarks>
+    private void TakeInControllerPalettes()
+    {
+        if (!Project.IsConfigured || _paletteFiles.Count == 0)
+        {
+            return;
+        }
+
+        if (HousePalettes.Import(Project, _paletteFiles, key => DeviceFor(key)?.DisplayName))
+        {
+            HasUnsavedChanges = true;
+            Status = "Took the controllers' own palettes into the house's palettes. Save to keep them.";
+        }
+    }
+
+    /// <summary>What each controller reported from /json/palx, by its own numbers.</summary>
+    private IReadOnlyDictionary<string, IReadOnlyDictionary<int, WledPalette>> _controllerGradients =
+        new Dictionary<string, IReadOnlyDictionary<int, WledPalette>>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Publishes each controller's gradients with the house's palettes laid over them under their
+    /// house numbers, so the photo, the swatches and the previews can draw a scene that names one
+    /// before any controller has been given it.
+    /// </summary>
+    internal void RebuildPaletteGradients()
+    {
+        var combined = new Dictionary<string, IReadOnlyDictionary<int, WledPalette>>(
+            StringComparer.OrdinalIgnoreCase);
+
+        IEnumerable<string> keys = _controllerGradients.Keys
+            .Concat(Devices.Select(d => d.DeviceKey).OfType<string>())
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+
+        foreach (string key in keys)
+        {
+            var gradients = new Dictionary<int, WledPalette>(
+                _controllerGradients.GetValueOrDefault(key) ?? new Dictionary<int, WledPalette>());
+
+            foreach (HousePalette palette in Project.Palettes)
+            {
+                gradients[palette.Id] = new WledPalette { Stops = palette.Gradient };
+            }
+
+            // And under the controller's own numbers for the ones it holds, so what it reports it is
+            // showing draws right even before /json/palx has been read again after a palette was
+            // written to it.
+            if (_paletteFiles.TryGetValue(key, out List<byte[]>? files))
+            {
+                for (int slot = 0; slot < files.Count; slot++)
+                {
+                    int id = CustomPaletteCopier.IdForSlot(slot);
+
+                    if (!gradients.ContainsKey(id) && CustomPaletteFile.Parse(files[slot]) is { Count: >= 2 } stops)
+                    {
+                        gradients[id] = new WledPalette { Stops = stops };
+                    }
+                }
+            }
+
+            combined[key] = gradients;
+        }
+
+        Palettes = combined;
+        RefreshSegmentPickers(SelectedSegment);
     }
 
     private IReadOnlyDictionary<string, WledState>? _pendingStates;

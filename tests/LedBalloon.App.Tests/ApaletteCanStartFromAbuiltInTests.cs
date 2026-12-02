@@ -62,12 +62,8 @@ public class ApaletteCanStartFromAbuiltInTests(UiThreadFixture ui) : IDisposable
     [Fact]
     public void Starting_from_one_makes_a_new_palette_with_its_colours() => ui.Run(async () =>
     {
-        using FakeController controller = FakeController.Start("Solid");
-        await using var device = new DeviceViewModel(controller.Host);
-        await device.ConnectAsync();
-
-        var editor = new PaletteEditorViewModel(
-            new LedBalloonProject(), device, builtIns: [new PaletteStarter("Icefire", Icefire)]);
+        var project = new LedBalloonProject();
+        var editor = new PaletteEditorViewModel(project, builtIns: [new PaletteStarter("Icefire", Icefire)]);
 
         await editor.LoadAsync();
         editor.StartFromCommand.Execute(editor.BuiltIns[0]);
@@ -77,9 +73,13 @@ public class ApaletteCanStartFromAbuiltInTests(UiThreadFixture ui) : IDisposable
         Assert.Equal("Icefire copy", editor.Name);
         Assert.Equal(Icefire, editor.Edited.Stops);
 
-        // And it is the controller's own now: saving writes it as the first custom palette.
+        // And it is the house's now: saving keeps it in the layout, under a house number.
         Assert.True(await editor.SaveAsync());
-        Assert.Equal(Icefire, CustomPaletteFile.Parse(controller.Files["palette0.json"]));
+
+        HousePalette kept = Assert.Single(project.Palettes);
+        Assert.Equal("Icefire copy", kept.Name);
+        Assert.True(HousePalettes.IsHouse(kept.Id));
+        Assert.Equal(Icefire, kept.Gradient);
     });
 
     public void Dispose()

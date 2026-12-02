@@ -34,8 +34,8 @@ public partial class PaletteEditorDialog : Window
     public static async Task<bool> ShowAsync(
         Window owner,
         LedBalloonProject project,
-        DeviceViewModel device,
-        IReadOnlyList<PaletteStarter>? builtIns = null)
+        IReadOnlyList<PaletteStarter>? builtIns = null,
+        Func<HousePalette, IReadOnlyList<LedBalloon.Core.PaletteStop>?, Task>? saved = null)
     {
         ArgumentNullException.ThrowIfNull(project);
 
@@ -43,9 +43,9 @@ public partial class PaletteEditorDialog : Window
 
         var model = new PaletteEditorViewModel(
             project,
-            device,
             slot => ColorPickerDialog.ShowAsync(dialog, Slot(slot)),
-            builtIns);
+            builtIns,
+            saved);
 
         dialog.DataContext = model;
 
@@ -55,7 +55,7 @@ public partial class PaletteEditorDialog : Window
 
         await dialog.ShowDialog(owner);
 
-        return dialog._saved;
+        return dialog._saved || model.AnythingSaved;
     }
 
     /// <summary>
@@ -102,12 +102,11 @@ public partial class PaletteEditorDialog : Window
         }
     }
 
-    private async void OnRemoveLast(object? sender, RoutedEventArgs e)
+    private async void OnRemove(object? sender, RoutedEventArgs e)
     {
         if (DataContext is PaletteEditorViewModel model)
         {
-            await model.RemoveLastAsync();
-            _saved = true;
+            await model.RemoveChosenAsync();
         }
     }
 

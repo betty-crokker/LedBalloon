@@ -144,17 +144,21 @@ public class ThePaletteRowsFollowTheGradientTests(UiThreadFixture ui) : IDisposa
 
     private static (byte R, byte G, byte B) Color(byte r, byte g, byte b) => (r, g, b);
 
-    private async Task<PaletteEditorViewModel> OpenAsync(string palette)
+    /// <summary>The editor open on a house palette with the colours a palette file holds, read as it would be.</summary>
+    private static async Task<PaletteEditorViewModel> OpenAsync(string palette)
     {
-        FakeController controller = FakeController.Start("Solid");
-        controller.Holds(palette);
-        _open.Add(controller);
+        var project = new LedBalloonProject();
 
-        var device = new DeviceViewModel(controller.Host);
-        await device.ConnectAsync();
-        _devices.Add(device);
+        // Not through the gradient setter, which sorts: the jumbled one has to arrive jumbled.
+        project.Palettes.Add(new HousePalette
+        {
+            Id = HousePalettes.FirstId,
+            Name = "Fireworks",
+            Stops = [.. CustomPaletteFile.Parse(System.Text.Encoding.UTF8.GetBytes(palette))
+                .Select(HousePaletteStop.From)],
+        });
 
-        var editor = new PaletteEditorViewModel(new LedBalloonProject(), device);
+        var editor = new PaletteEditorViewModel(project);
         await editor.LoadAsync();
 
         return editor;

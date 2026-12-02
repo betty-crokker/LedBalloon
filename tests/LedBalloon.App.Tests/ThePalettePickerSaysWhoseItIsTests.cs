@@ -25,7 +25,7 @@ public class ThePalettePickerSaysWhoseItIsTests(UiThreadFixture ui) : IDisposabl
     private const string Green = """{"palette":[0,"000000",255,"00ff00"]}""";
 
     [Fact]
-    public void Own_palettes_come_after_the_built_ins_and_others_say_where_they_are() => ui.Run(async () =>
+    public void The_house_palettes_come_after_the_built_ins_by_their_names() => ui.Run(async () =>
     {
         using FakeController north = FakeController.Start(["Solid"], null, null, "20e7c86a1be8");
         using FakeController south = FakeController.Start(["Solid"], null, null, "40915102b7a4");
@@ -35,7 +35,9 @@ public class ThePalettePickerSaysWhoseItIsTests(UiThreadFixture ui) : IDisposabl
 
         MainViewModel app = await OpenOnNorthAsync(north, south);
 
-        app.Project.NamePalette("20e7c86a1be8", 254, "Icefire copy");
+        // Blue was North's second file. Named in the house, it is called that on every controller.
+        HousePalette blue = app.Project.Palettes.Single(p => p.IsIn(System.Text.Encoding.UTF8.GetBytes(Blue)));
+        blue.Name = "Icefire copy";
         app.SelectedSegment = null;
         app.SelectedSegment = app.Project.Segments[0];
 
@@ -44,13 +46,14 @@ public class ThePalettePickerSaysWhoseItIsTests(UiThreadFixture ui) : IDisposabl
             .Select(o => o.Name)];
 
         int ocean = Array.IndexOf(names, "Ocean");
-        int mine0 = Array.IndexOf(names, "Custom 0");
-        int mine1 = Array.IndexOf(names, "Icefire copy");
-        int theirs = Array.FindIndex(names, n => n.StartsWith("Custom 0 (on ", StringComparison.Ordinal));
+        int first = Array.FindIndex(names, n => HousePalettes.IsHouse(
+            app.SegmentPalettes.First(o => o.Name == n).Id));
 
-        Assert.True(ocean >= 0 && mine0 > ocean, string.Join(" | ", names));
-        Assert.Equal(mine0 + 1, mine1);
-        Assert.Equal(mine1 + 1, theirs);
+        // All three of the house's - South's green as well as North's two - together, after the
+        // built-ins, and then the invitation to make another.
+        Assert.True(ocean >= 0 && first > ocean, string.Join(" | ", names));
+        Assert.Equal(3, names.Skip(first).Take(names.Length - 1 - first).Count());
+        Assert.Contains("Icefire copy", names.Skip(first));
         Assert.Equal("Make a new palette...", names[^1]);
     });
 

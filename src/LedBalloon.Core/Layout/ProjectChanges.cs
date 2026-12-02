@@ -23,7 +23,7 @@ public static class ProjectChanges
     /// <summary>Top-level keys that are bookkeeping, or covered by their own line below.</summary>
     private static readonly HashSet<string> NotAchange =
         ["revision", "savedUtc", "schema", "photoOnDevice", "photoPath", "controllers", "segments",
-         "scenes", "looks", "photoHash"];
+         "scenes", "looks", "palettes", "photoHash"];
 
     /// <summary>Fields on a controller the app keeps up to date by itself.</summary>
     private static readonly HashSet<string> ControllerBookkeeping = ["lastHost", "mdns"];
@@ -81,6 +81,7 @@ public static class ProjectChanges
         Runs(before, after, controllerNames, said);
         Scenes(before, after, controllerNames, runNames, said);
         Looks(before, after, said);
+        Palettes(before, after, said);
 
         if (!Same(before["photoHash"], after["photoHash"]))
         {
@@ -94,7 +95,7 @@ public static class ProjectChanges
                 said.Add(key switch
                 {
                     "name" => $"The house renamed to '{Text(after[key])}'",
-                    "paletteNames" => "Palette names",
+                    "paletteNames" => "Palette names taken into the house's palettes",
                     _ => $"Project setting '{key}'",
                 });
             }
@@ -299,34 +300,42 @@ public static class ProjectChanges
         }
     }
 
-    private static void Looks(JsonObject before, JsonObject after, List<string> said)
-    {
-        Dictionary<string, JsonObject> was = ById(before, "looks", "id");
-        Dictionary<string, JsonObject> now = ById(after, "looks", "id");
+    private static void Looks(JsonObject before, JsonObject after, List<string> said) =>
+        Named(before, after, "looks", "Look", said);
 
-        foreach ((string id, JsonObject look) in now)
+    /// <summary>The house's palettes, said the same way as its looks.</summary>
+    private static void Palettes(JsonObject before, JsonObject after, List<string> said) =>
+        Named(before, after, "palettes", "Palette", said);
+
+    /// <summary>Added, removed, renamed or changed, for a list of named things kept by id.</summary>
+    private static void Named(JsonObject before, JsonObject after, string list, string label, List<string> said)
+    {
+        Dictionary<string, JsonObject> was = ById(before, list, "id");
+        Dictionary<string, JsonObject> now = ById(after, list, "id");
+
+        foreach ((string id, JsonObject item) in now)
         {
-            string name = Text(look["name"]) ?? id;
+            string name = Text(item["name"]) ?? id;
 
             if (!was.TryGetValue(id, out JsonObject? old))
             {
-                said.Add($"Look '{name}' added");
+                said.Add($"{label} '{name}' added");
             }
-            else if (!Same(old, look))
+            else if (!Same(old, item))
             {
                 string? oldName = Text(old["name"]);
 
-                said.Add(string.Equals(oldName, Text(look["name"]), StringComparison.Ordinal)
-                    ? $"Look '{name}' changed"
-                    : $"Look '{oldName}' renamed to '{name}'");
+                said.Add(string.Equals(oldName, Text(item["name"]), StringComparison.Ordinal)
+                    ? $"{label} '{name}' changed"
+                    : $"{label} '{oldName}' renamed to '{name}'");
             }
         }
 
-        foreach ((string id, JsonObject look) in was)
+        foreach ((string id, JsonObject item) in was)
         {
             if (!now.ContainsKey(id))
             {
-                said.Add($"Look '{Text(look["name"]) ?? id}' removed");
+                said.Add($"{label} '{Text(item["name"]) ?? id}' removed");
             }
         }
     }

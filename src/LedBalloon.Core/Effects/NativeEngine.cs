@@ -263,9 +263,16 @@ public static class NativeEngine
     {
         int id = segment.PaletteId;
 
-        // WLED addresses custom palettes as 255 minus the slot.
+        // WLED addresses custom palettes as 255 minus the slot. A house palette has no slot of its
+        // own until a controller is given it, so it borrows one here, counted down from the top so
+        // it is the last to meet a controller's own palette drawn in the same frame.
         if (id > 245 && segment.Palette is { IsGradient: true } gradient)
         {
+            if (Layout.HousePalettes.IsHouse(id))
+            {
+                id = 255 - (9 - ((id - Layout.HousePalettes.FirstId) % 10));
+            }
+
             int slot = 255 - id;
             var entries = new uint[16];
 

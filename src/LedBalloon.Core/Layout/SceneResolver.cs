@@ -167,7 +167,9 @@ public static class SceneResolver
                     continue;
                 }
 
-                scene.Segments[segment.Id] = Describe(wled);
+                SceneEntry captured = Describe(wled);
+                captured.Palette = project.PaletteFromController(controllerKey, captured.Palette);
+                scene.Segments[segment.Id] = captured;
             }
         }
 

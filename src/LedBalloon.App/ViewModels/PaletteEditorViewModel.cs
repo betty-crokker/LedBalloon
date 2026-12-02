@@ -14,48 +14,52 @@ using LedBalloon.Core.Models;
 namespace LedBalloon.App.ViewModels;
 
 /// <summary>
-/// The palettes one controller holds of its own, and what they are for.
+/// The house's own palettes, and what they are for.
 /// </summary>
 /// <remarks>
 /// WLED's built-in palettes are firmware data, the same on every box and not editable by anyone.
-/// These are files somebody uploaded, numbered down from 255, and the firmware knows them only by
-/// that number - which is why its own UI calls them "Custom 0". The names live in the project
-/// because there is nowhere on the controller to put one.
+/// These belong to the house: they are kept in the layout that is mirrored onto every controller, so
+/// the list here is the same whichever controller a run is on, and a palette is put on a controller
+/// only when something there uses it.
 /// <para>
 /// Editing one reaches further than editing a look, and with less to go on: a look has a name and
-/// sits in a list, while a palette is a file several scenes may quietly be built on. So the reach is
-/// said out loud before anything is changed.
+/// sits in a list, while a palette is something several scenes may quietly be built on. So the reach
+/// is said out loud before anything is changed.
 /// </para>
 /// </remarks>
 public sealed partial class PaletteEditorViewModel : ObservableObject
 {
     private readonly LedBalloonProject _project;
-    private readonly DeviceViewModel _device;
     private readonly Func<PaletteStopRow, Task>? _pickColor;
+    private readonly Func<HousePalette, IReadOnlyList<PaletteStop>?, Task>? _saved;
 
     private bool _settling;
 
+    /// <param name="project">The house whose palettes these are.</param>
+    /// <param name="pickColor">How a stop's colour is picked.</param>
+    /// <param name="builtIns">The built-in gradients a new palette can start from.</param>
+    /// <param name="saved">
+    /// Told about each palette as it is saved, with the colours it had before - null for a new one -
+    /// so a controller already holding the old version can be given the new one.
+    /// </param>
     public PaletteEditorViewModel(
         LedBalloonProject project,
-        DeviceViewModel device,
         Func<PaletteStopRow, Task>? pickColor = null,
-        IReadOnlyList<PaletteStarter>? builtIns = null)
+        IReadOnlyList<PaletteStarter>? builtIns = null,
+        Func<HousePalette, IReadOnlyList<PaletteStop>?, Task>? saved = null)
     {
         _project = project ?? throw new ArgumentNullException(nameof(project));
-        _device = device ?? throw new ArgumentNullException(nameof(device));
         _pickColor = pickColor;
+        _saved = saved;
         BuiltIns = builtIns ?? [];
     }
 
-    /// <summary>The controller's built-in gradients, any of which a new palette can start from.</summary>
+    /// <summary>The built-in gradients, any of which a new palette can start from.</summary>
     public IReadOnlyList<PaletteStarter> BuiltIns { get; }
 
     public bool HasBuiltIns => BuiltIns.Count > 0;
 
-    /// <summary>Which controller's palettes these are, for the heading.</summary>
-    public string ControllerName => _device.DisplayName;
-
-    /// <summary>The palettes this controller holds, lowest slot first.</summary>
+    /// <summary>The house's palettes, in the order they were made.</summary>
     public ObservableCollection<PaletteChoice> Palettes { get; } = [];
 
     /// <summary>The stops of whichever palette is open.</summary>
@@ -77,18 +81,14 @@ public sealed partial class PaletteEditorViewModel : ObservableObject
 
     public bool HasWarning => Warning.Length > 0;
 
-    /// <summary>True while there is room for another. WLED reads palette0 to palette9 and no further.</summary>
-    public bool CanAdd => Palettes.Count < CustomPaletteCopier.MaxSlots;
+    /// <summary>Always: the house has no limit of its own. Each controller holds ten, and is told so.</summary>
+    public bool CanAdd => true;
 
-    /// <summary>
-    /// True only for the last one, which is the only one that can go.
-    /// </summary>
-    /// <remarks>
-    /// WLED's loader reads the files upward and stops at the first one missing, so removing a
-    /// palette from the middle would orphan every palette above it. Its own UI offers "remove last"
-    /// and nothing else, for exactly this reason.
-    /// </remarks>
-    public bool CanRemoveChosen => Chosen is not null && Chosen == Palettes.LastOrDefault();
+    /// <summary>True when the open palette can go: nothing in the house is using it.</summary>
+    public bool CanRemoveChosen => Chosen is not null;
+
+    /// <summary>True once something has been saved, so the caller knows to draw the house again.</summary>
+    public bool AnythingSaved { get; private set; }
 
     /// <summary>The gradient as it stands, for the bar above the stops and for the preview strip.</summary>
     public WledPalette Edited => new() { Stops = [.. Stops.Select(s => s.Stop).OrderBy(s => s.Position)] };
@@ -96,44 +96,20 @@ public sealed partial class PaletteEditorViewModel : ObservableObject
     /// <summary>What the segment editor would show for it, so the two agree.</summary>
     public IBrush Gradient => GradientOf(Edited);
 
-    /// <summary>Reads what the controller holds. Called once as the window opens.</summary>
-    public async Task LoadAsync()
+    /// <summary>Fills the list from the house. Called once as the window opens.</summary>
+    public Task LoadAsync()
     {
-        Busy = true;
+        Palettes.Clear();
 
-        try
+        foreach (HousePalette palette in _project.Palettes)
         {
-            using var files = new WledFileSystemClient(_device.Host);
-            List<byte[]> held = await CustomPaletteCopier.ReadAllAsync(files);
-
-            Palettes.Clear();
-
-            for (int slot = 0; slot < held.Count; slot++)
-            {
-                int id = CustomPaletteCopier.IdForSlot(slot);
-
-                Palettes.Add(new PaletteChoice(
-                    slot,
-                    id,
-                    _project.NameForPalette(_device.DeviceKey, id),
-                    [.. CustomPaletteFile.Parse(held[slot])]));
-            }
-
-            OnPropertyChanged(nameof(CanAdd));
-
-            Chosen = Palettes.FirstOrDefault();
-            Status = Palettes.Count == 0
-                ? "This controller has no palettes of its own yet."
-                : string.Empty;
+            Palettes.Add(new PaletteChoice(palette.Id, palette.Name, palette.Gradient));
         }
-        catch (Exception ex) when (ex is WledException or HttpRequestException or TaskCanceledException)
-        {
-            Status = "Could not read this controller's palettes.";
-        }
-        finally
-        {
-            Busy = false;
-        }
+
+        Chosen = Palettes.FirstOrDefault();
+        Status = Palettes.Count == 0 ? "The house has no palettes of its own yet." : string.Empty;
+
+        return Task.CompletedTask;
     }
 
     partial void OnChosenChanged(PaletteChoice? value)
@@ -144,8 +120,7 @@ public sealed partial class PaletteEditorViewModel : ObservableObject
         {
             Stops.Clear();
 
-            // Sorted here, where there is no row yet to move. Nothing stops a palette being written
-            // out of order by hand or by another editor, and everything below this point - the
+            // Sorted here, where there is no row yet to move. Everything below this point - the
             // gradient bar, the file this saves, the room each stop has to move in - reads the list
             // as ascending.
             foreach (PaletteStop stop in (value?.Stops ?? []).OrderBy(s => s.Position))
@@ -162,8 +137,7 @@ public sealed partial class PaletteEditorViewModel : ObservableObject
 
         Warning = value is null
             ? string.Empty
-            : CustomPaletteUsage.Warn(
-                CustomPaletteUsage.Find(_project, _device.DeviceKey ?? string.Empty, value.Id));
+            : CustomPaletteUsage.Warn(CustomPaletteUsage.FindInHouse(_project, value.Id));
 
         OnPropertyChanged(nameof(HasChosen));
         OnPropertyChanged(nameof(HasWarning));
@@ -179,20 +153,10 @@ public sealed partial class PaletteEditorViewModel : ObservableObject
     /// </summary>
     /// <remarks>
     /// The rows are the gradient read top to bottom, and they stay where they are put. Letting a
-    /// stop cross its neighbour leaves two bad choices and no good one: reorder the rows, and a row
-    /// jumps while the hand dragging it is still on the slider; leave them, and the list reads out
-    /// of order against a gradient bar that is sorted and a file that is written sorted - so the
-    /// rows would rearrange themselves on the next open with no edit in between.
-    /// <para>
-    /// The other way out would be to shove the neighbour along to make room. That keeps the order
-    /// too, and quietly moves stops nobody asked to move - and a drag to the far end would pile
-    /// every stop above it into the last few places, undoing a gradient somebody had tuned. Stopping
-    /// is the one that loses nothing.
-    /// </para>
-    /// <para>
-    /// The ends are penned in by 0 and 255 rather than by a neighbour, which is the whole range the
-    /// firmware reads.
-    /// </para>
+    /// stop cross its neighbour would either reorder the rows under the hand dragging one, or leave
+    /// the list out of order against a gradient bar and a file that are sorted - and shoving the
+    /// neighbour along would quietly move stops nobody asked to move. Stopping is the one that loses
+    /// nothing. The ends are penned in by 0 and 255, which is the whole range the firmware reads.
     /// </remarks>
     private (double Low, double High) Room(PaletteStopRow row)
     {
@@ -252,9 +216,6 @@ public sealed partial class PaletteEditorViewModel : ObservableObject
             }
         }
 
-        // Inserted into the gap it was aimed at rather than appended, because the rows are the
-        // gradient read top to bottom and a new stop at the foot of a list it sits in the middle of
-        // would break that the moment it appeared.
         Stops.Insert(after + 1, Row(new PaletteStop((byte)at, Sample(at / 255d))));
         Redraw();
     }
@@ -266,12 +227,6 @@ public sealed partial class PaletteEditorViewModel : ObservableObject
     [RelayCommand]
     private void AddPalette()
     {
-        if (!CanAdd)
-        {
-            Status = $"A controller holds at most {CustomPaletteCopier.MaxSlots} palettes.";
-            return;
-        }
-
         Add(
             null,
             [
@@ -279,7 +234,7 @@ public sealed partial class PaletteEditorViewModel : ObservableObject
                 new PaletteStop(255, new RgbColor(0, 0, 255)),
             ]);
 
-        Status = "New palette. It is not on the controller until you save.";
+        Status = "New palette. It is not kept until you save.";
     }
 
     /// <summary>
@@ -297,28 +252,28 @@ public sealed partial class PaletteEditorViewModel : ObservableObject
             return;
         }
 
-        if (!CanAdd)
-        {
-            Status = $"A controller holds at most {CustomPaletteCopier.MaxSlots} palettes.";
-            return;
-        }
-
         Add($"{from.Name} copy", [.. from.Stops.OrderBy(s => s.Position).Take(CustomPaletteFile.MaxStops)]);
 
-        Status = $"A copy of {from.Name}. It is not on the controller until you save.";
+        Status = $"A copy of {from.Name}. It is not kept until you save.";
     }
 
     private void Add(string? name, IReadOnlyList<PaletteStop> stops)
     {
-        int slot = Palettes.Count;
+        // Numbered past every palette the house has and every one already added here, so two new
+        // ones before a save do not share a number.
+        int id = Math.Max(
+            HousePalettes.NextId(_project),
+            Palettes.Count == 0 ? HousePalettes.FirstId : Palettes.Max(p => p.Id) + 1);
 
-        Palettes.Add(new PaletteChoice(slot, CustomPaletteCopier.IdForSlot(slot), name, stops));
+        Palettes.Add(new PaletteChoice(id, name, stops) { IsNew = true });
 
-        OnPropertyChanged(nameof(CanAdd));
         Chosen = Palettes[^1];
     }
 
-    /// <summary>Writes the open palette to the controller and its name to the project.</summary>
+    /// <summary>
+    /// Keeps the open palette in the house, and has any controller holding the old version of it
+    /// given the new one.
+    /// </summary>
     public async Task<bool> SaveAsync()
     {
         if (Chosen is not { } choice)
@@ -326,25 +281,47 @@ public sealed partial class PaletteEditorViewModel : ObservableObject
             return true;
         }
 
+        if (Edited.Stops.Count < 2)
+        {
+            Status = "A palette needs at least two colors.";
+            return false;
+        }
+
         Busy = true;
 
         try
         {
-            using var files = new WledFileSystemClient(_device.Host);
+            HousePalette? kept = HousePalettes.Find(_project, choice.Id);
+            IReadOnlyList<PaletteStop>? was = kept?.Gradient;
 
-            await files.UploadAsync(
-                CustomPaletteCopier.FileForSlot(choice.Slot),
-                CustomPaletteFile.Write(Edited.Stops));
+            if (kept is null)
+            {
+                kept = new HousePalette { Id = choice.Id };
+                _project.Palettes.Add(kept);
+            }
 
-            _project.NamePalette(_device.DeviceKey, choice.Id, Name);
+            kept.Name = HousePalettes.UniqueName(
+                _project,
+                Name is { Length: > 0 } typed ? typed : choice.Shown,
+                kept.Id);
+            kept.Gradient = Edited.Stops;
+
+            choice.IsNew = false;
+            AnythingSaved = true;
+
+            if (_saved is { } tell)
+            {
+                await tell(kept, was);
+            }
 
             Status = "Saved.";
             return true;
         }
         catch (Exception ex) when (ex is WledException or HttpRequestException or TaskCanceledException)
         {
-            // Said rather than thrown, because the window is still open and the work is still there.
-            Status = "Could not write that palette to the controller.";
+            // The palette is kept in the house either way; only a controller holding the old version
+            // missed the new one, and it will be put right the next time something there uses it.
+            Status = $"Kept, but a controller could not be given the new colors: {ex.Message}";
             return false;
         }
         finally
@@ -353,36 +330,42 @@ public sealed partial class PaletteEditorViewModel : ObservableObject
         }
     }
 
-    /// <summary>Drops the last palette, which is the only one that can go.</summary>
-    public async Task RemoveLastAsync()
+    /// <summary>
+    /// Takes the open palette out of the house, unless something is using it.
+    /// </summary>
+    /// <remarks>
+    /// Refused rather than allowed with a warning, because a scene left pointing at a palette that
+    /// is gone shows the controller's default instead, and nobody would connect the two. A copy
+    /// already on a controller stays there unused; it is not worth a write to remove it.
+    /// </remarks>
+    public Task RemoveChosenAsync()
     {
-        if (Palettes.LastOrDefault() is not { } last)
+        if (Chosen is not { } choice)
         {
-            return;
+            return Task.CompletedTask;
         }
 
-        Busy = true;
+        IReadOnlyList<PaletteUse> uses = CustomPaletteUsage.FindInHouse(_project, choice.Id);
 
-        try
+        if (uses.Count > 0)
         {
-            await _device.Device.ApplyNowAsync(new WledState { RemoveLastCustomPalette = true });
-
-            _project.NamePalette(_device.DeviceKey, last.Id, null);
-
-            Palettes.Remove(last);
-            OnPropertyChanged(nameof(CanAdd));
-
-            Chosen = Palettes.LastOrDefault();
-            Status = "Removed.";
+            Status = $"'{choice.Shown}' is used by " +
+                     string.Join(", ", uses.Select(u => u.Kind == PaletteUseKind.Look ? $"the look '{u.Name}'" : $"'{u.Name}'")) +
+                     ". Change those first.";
+            return Task.CompletedTask;
         }
-        catch (Exception ex) when (ex is WledException or HttpRequestException or TaskCanceledException)
+
+        if (HousePalettes.Find(_project, choice.Id) is { } kept)
         {
-            Status = "Could not remove that palette.";
+            _project.Palettes.Remove(kept);
+            AnythingSaved = true;
         }
-        finally
-        {
-            Busy = false;
-        }
+
+        Palettes.Remove(choice);
+        Chosen = Palettes.LastOrDefault();
+        Status = "Removed.";
+
+        return Task.CompletedTask;
     }
 
     partial void OnNameChanged(string value)
@@ -426,29 +409,28 @@ public sealed record PaletteStarter(string Name, IReadOnlyList<PaletteStop> Stop
     public override string ToString() => Name;
 }
 
-/// <summary>One of a controller's own palettes, as a row in the list.</summary>
+/// <summary>One of the house's palettes, as a row in the list.</summary>
 public sealed partial class PaletteChoice : ObservableObject
 {
-    public PaletteChoice(int slot, int id, string? name, IReadOnlyList<PaletteStop> stops)
+    public PaletteChoice(int id, string? name, IReadOnlyList<PaletteStop> stops)
     {
-        Slot = slot;
         Id = id;
         Stops = stops;
         _name = name ?? string.Empty;
     }
 
-    /// <summary>Which file it lives in: palette0.json upward.</summary>
-    public int Slot { get; }
-
-    /// <summary>The number WLED answers to, counted down from 255.</summary>
+    /// <summary>Its house number.</summary>
     public int Id { get; }
 
     public IReadOnlyList<PaletteStop> Stops { get; }
 
+    /// <summary>True until it has been saved into the house.</summary>
+    public bool IsNew { get; set; }
+
     [ObservableProperty] private string _name;
 
-    /// <summary>What to call it when nobody has, which is what WLED's own UI shows.</summary>
-    public string Shown => Name is { Length: > 0 } called ? called : $"Custom {Slot}";
+    /// <summary>What to call it when nobody has.</summary>
+    public string Shown => Name is { Length: > 0 } called ? called : "New palette";
 
     public IBrush Gradient =>
         PaletteEditorViewModel.GradientOf(new WledPalette { Stops = [.. Stops] });
