@@ -91,9 +91,8 @@
                       <DataTemplate x:DataType="vm:PaletteStarter">
                         <Button Classes="block" HorizontalContentAlignment="Stretch" Margin="0,1"
                                 Padding="6,4" Background="Transparent"
-                                Command="{Binding $parent[ItemsControl].((vm:PaletteEditorViewModel)DataContext).StartFromCommand}"
-                                CommandParameter="{Binding}"
-                                Click="OnStarterPicked">
+                                Click="OnStarterPicked"
+                                AutomationProperties.AutomationId="PaletteStarter">
                           <StackPanel Spacing="3">
                             <TextBlock Text="{Binding Name}" FontSize="12" />
                             <Border Height="12" CornerRadius="3" Background="{Binding Gradient}"

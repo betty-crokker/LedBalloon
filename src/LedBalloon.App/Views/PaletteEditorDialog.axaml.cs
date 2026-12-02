@@ -113,9 +113,23 @@ public partial class PaletteEditorDialog : Window
 
     private void OnCancel(object? sender, RoutedEventArgs e) => Close();
 
-    /// <summary>Closes the list of built-ins once one is picked, so the copy is in view.</summary>
+    /// <summary>
+    /// Starts the new palette from the built-in that was picked, then closes the list.
+    /// </summary>
+    /// <remarks>
+    /// In that order and by hand, not through a command binding on the row. The row found the
+    /// command by walking up to its list, and closing the flyout from the click took the row out of
+    /// the tree before the button got to run the command - so by then the binding had nothing to
+    /// walk up to, the command was null, and the pick did nothing at all.
+    /// </remarks>
     private void OnStarterPicked(object? sender, RoutedEventArgs e)
     {
+        if (sender is Button { DataContext: PaletteStarter starter } &&
+            DataContext is PaletteEditorViewModel model)
+        {
+            model.StartFromCommand.Execute(starter);
+        }
+
         if (this.FindControl<Button>("StartFrom")?.Flyout is { } flyout)
         {
             flyout.Hide();
