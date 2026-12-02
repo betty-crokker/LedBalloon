@@ -1,4 +1,4 @@
-﻿<Window xmlns="https://github.com/avaloniaui"
+<Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:LedBalloon.App.ViewModels"
         x:Class="LedBalloon.App.Views.PickerDialog"
@@ -33,6 +33,14 @@
       <Setter Property="Padding" Value="0" />
       <Setter Property="Margin" Value="0,0,10,10" />
       <Setter Property="CornerRadius" Value="6" />
+    </Style>
+    <!-- The tile covers the whole item, so the list's own selection highlight sat underneath it
+         where nobody could see it: picking a tile looked like nothing had happened. The tile's own
+         border says it instead. -->
+    <Style Selector="ListBoxItem:selected Border.tile">
+      <Setter Property="BorderBrush" Value="{DynamicResource SystemAccentColor}" />
+      <Setter Property="BorderThickness" Value="3" />
+      <Setter Property="Padding" Value="5" />
     </Style>
     <Style Selector="TextBlock.hint">
       <Setter Property="Opacity" Value="0.7" />
@@ -79,7 +87,7 @@
           <!-- An effect: the stamp the segment editor already draws, at a size you can see a
                pattern in rather than a smear of colour. -->
           <DataTemplate DataType="vm:PickerOption">
-            <Border Width="158" Padding="7" CornerRadius="6"
+            <Border Classes="tile" Width="158" Padding="7" CornerRadius="6"
                     Background="{DynamicResource TileBackground}"
                     BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1">
               <StackPanel Spacing="6">
@@ -96,7 +104,7 @@
 
           <!-- A palette: the gradient at a size worth comparing against the one beside it. -->
           <DataTemplate DataType="vm:PaletteOption">
-            <Border Width="158" Padding="7" CornerRadius="6"
+            <Border Classes="tile" Width="158" Padding="7" CornerRadius="6"
                     Background="{DynamicResource TileBackground}"
                     BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1">
               <StackPanel Spacing="6">

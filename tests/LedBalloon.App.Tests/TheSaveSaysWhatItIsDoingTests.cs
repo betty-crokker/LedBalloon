@@ -40,6 +40,8 @@ public class TheSaveSaysWhatItIsDoingTests(UiThreadFixture ui) : IDisposable
         (MainViewModel app, Spy spy, _) = await SavingAsync();
 
         // In the order they happen, because the point of showing them is to account for the wait.
+        // No timetable step: nothing here touched the timetable or moved a preset, and naming the
+        // step anyway read as the timetable being written when nobody had changed it.
         Assert.Equal(
             [
                 "Writing the layout",
@@ -49,11 +51,21 @@ public class TheSaveSaysWhatItIsDoingTests(UiThreadFixture ui) : IDisposable
                 "Putting the scenes on the controllers",
                 "Repairing the presets that were asked about",
                 "Saying what to come back to after a power cut",
-                "Writing the timetable",
             ],
             spy.Steps);
 
         Assert.False(app.IsBusy);
+    });
+
+    [Fact]
+    public void An_edited_timetable_is_written_and_says_so() => ui.Run(async () =>
+    {
+        (MainViewModel app, Spy spy, _) = await SavingAsync(save: false);
+
+        app.ScheduleChanged = true;
+        await app.SaveProjectCommand.ExecuteAsync(null);
+
+        Assert.Contains("Writing the timetable", spy.Steps);
     });
 
     [Fact]

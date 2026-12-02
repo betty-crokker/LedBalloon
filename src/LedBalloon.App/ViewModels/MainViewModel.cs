@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Globalization;
@@ -202,6 +202,12 @@ public sealed record PaletteOption(int Id, string Name, IBrush? Gradient)
     /// and picking it writes it there first.
     /// </remarks>
     public byte[]? Content { get; init; }
+
+    /// <summary>
+    /// For one held elsewhere, its name without the "(on South)" the list adds - which is what it
+    /// should be called once it is here too.
+    /// </summary>
+    public string? CarriedName { get; init; }
 
     /// <summary>
     /// True for the palettes WLED builds out of the segment's own color slots rather than from a
@@ -1338,6 +1344,8 @@ public sealed partial class MainViewModel : ViewModelBase
                 // pointing at, so the timetable has to be written against the slots that will
                 // exist rather than the ones that did - otherwise a line is left aimed at a slot
                 // whose preset has just gone.
+                bool repairing = _presetRepairs.Count > 0;
+
                 progress?.Say("Repairing the presets that were asked about");
                 await ApplyPresetRepairsAsync();
 
@@ -1359,8 +1367,20 @@ public sealed partial class MainViewModel : ViewModelBase
                     pushed += $" {complaint}";
                 }
 
-                progress?.Say("Writing the timetable");
-                int timetables = await WriteScheduleAsync();
+                // Only when there is something it could have to do: the timetable was edited, or a
+                // scene was written or a preset repaired, either of which can move the slot a timer
+                // points at. Otherwise the step was run - and named in the progress window - on every
+                // save, a colour change included, which read as the timetable being written when
+                // nobody had touched it. The write itself still compares before it posts.
+                int timetables = 0;
+
+                if (ScheduleChanged || published > 0 || repairing)
+                {
+                    progress?.Say(ScheduleChanged
+                        ? "Writing the timetable"
+                        : "Checking the timetable still points at the right presets");
+                    timetables = await WriteScheduleAsync();
+                }
 
                 if (timetables > 0)
                 {
@@ -4691,9 +4711,16 @@ public sealed partial class MainViewModel : ViewModelBase
                 seen.Add(gradient);
 
                 int id = CustomPaletteCopier.IdForSlot(slot);
-                string name = Project.NameForPalette(other, id)
+                string called = Project.NameForPalette(other, id)
                     ?? DeviceFor(other)?.Device.PaletteName(id)
                     ?? $"Custom {slot}";
+
+                // Said where it lives. Without it South's "Custom 0" offered on North sat beside
+                // North's own "Custom 0" as the same words, and picking it copies it across - which
+                // is a different thing from picking one this controller already has.
+                string name = DeviceFor(other)?.DisplayName is { Length: > 0 } box
+                    ? $"{called} (on {box})"
+                    : called;
 
                 yield return new PaletteOption(
                     -3,
@@ -4706,6 +4733,7 @@ public sealed partial class MainViewModel : ViewModelBase
                 {
                     Kind = PaletteKind.Elsewhere,
                     Content = gradient,
+                    CarriedName = called,
                 };
             }
         }
@@ -5665,8 +5693,9 @@ public sealed partial class MainViewModel : ViewModelBase
                 landed = await CustomPaletteCopier.EnsureAsync(device.Host, gradient);
 
                 // The name travels with it, since the name is the only part that was ever ours.
-                Project.NamePalette(device.DeviceKey, landed.Value, asked.Name);
-                Status = $"'{asked.Name}' is on {device.DisplayName} now.";
+                string carried = asked.CarriedName ?? asked.Name;
+                Project.NamePalette(device.DeviceKey, landed.Value, carried);
+                Status = $"'{carried}' is on {device.DisplayName} now.";
             }
             else if (asked.Kind == PaletteKind.Create && ShowPaletteEditor is { } show)
             {
@@ -6094,7 +6123,13 @@ public sealed partial class MainViewModel : ViewModelBase
         bool refilling = segment is not null && ReferenceEquals(segment, _pickersBuiltFor);
 
         int? keepEffect = refilling ? SegmentEffectChoice?.Id : null;
-        int? keepPalette = refilling ? SegmentPaletteChoice?.Id : null;
+        // Only a real palette is kept. The two rows that are not palettes - "Make a new palette" and
+        // one held by the other controller - are ids nothing answers to, and keeping one left the
+        // picker sitting on "Make a new palette" after the editor closed. Choosing that row again was
+        // then no change at all, so the editor never opened a second time.
+        int? keepPalette = refilling && SegmentPaletteChoice is { Kind: PaletteKind.Palette } kept
+            ? kept.Id
+            : null;
         double? keepSpeed = refilling ? SegmentSpeed : null;
         double? keepIntensity = refilling ? SegmentIntensity : null;
 
@@ -6158,11 +6193,37 @@ public sealed partial class MainViewModel : ViewModelBase
             // The controller's own uploaded palettes, which its name list leaves out. They are
             // known only because the gradients were read separately, so that is what names them.
             // WLED numbers them down from 255, so they are nowhere near the end of the named ones.
+            //
+            // Kept as a group of their own after the built-ins, in slot order, rather than sorted
+            // into the alphabet: "Custom 0" and "Custom 1" filed among the C's, with another
+            // controller's "Custom 0" at the foot of the list, read as one palette shown twice and
+            // the other one missing.
+            List<PaletteOption> ownMade = [];
+
             if (gradients is not null)
             {
-                foreach (int id in gradients.Keys.Where(id => id >= device.Palettes.Count).Order())
+                // Only the slots with a file behind them. A controller can go on reporting a palette
+                // whose file has gone until it restarts - North reported three with two files - and
+                // that one disappears the next time the power blinks.
+                int? files = segment.ControllerKey is { } held &&
+                             _paletteFiles.TryGetValue(held, out List<byte[]>? onBox)
+                    ? onBox.Count
+                    : null;
+
+                foreach (int id in gradients.Keys
+                    .Where(id => id >= device.Palettes.Count)
+                    .Where(id => files is not { } count || 255 - id < count)
+                    .OrderByDescending(id => id))
                 {
-                    choices.Add(new PaletteOption(id, device.Device.PaletteName(id), SwatchFor(id)));
+                    // By the name the project gave it where there is one. The slot number is all the
+                    // controller knows, and it is not the palette's name: North's "Custom 1" copied
+                    // onto North Lower lands in that box's first slot, and showing it there as
+                    // "Custom 0" made the palette that had just been picked look as if it had vanished.
+                    string name = Project.NameForPalette(segment.ControllerKey, id) is { Length: > 0 } given
+                        ? given
+                        : device.Device.PaletteName(id);
+
+                    ownMade.Add(new PaletteOption(id, name, SwatchFor(id)));
                 }
             }
 
@@ -6208,6 +6269,11 @@ public sealed partial class MainViewModel : ViewModelBase
 
             foreach (PaletteOption option in gradients2
                 .OrderBy(o => o.Name, StringComparer.CurrentCultureIgnoreCase))
+            {
+                SegmentPalettes.Add(option);
+            }
+
+            foreach (PaletteOption option in ownMade)
             {
                 SegmentPalettes.Add(option);
             }
