@@ -7259,53 +7259,40 @@ public sealed partial class MainViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Turns every controller off.
+    /// What happens on the way out: whatever was picked last reaches the controllers, and the house
+    /// is left showing it. Does not save, and does not switch anything off.
     /// <para>
-    /// Sent over HTTP rather than the socket on purpose: a response is proof the controller acted,
-    /// and a WebSocket frame posted as the process exits is not. Each controller is tried on its
-    /// own, so one that has gone off the network cannot stop the others going dark.
+    /// It used to switch every controller off, deliberately, while the app was being built - a
+    /// house left lit because a window got closed seemed the worse surprise. Once the app is how the
+    /// house is run it is the other way round: Winter all 3 picked, the window closed, and the
+    /// house dark by the time anybody got outside to look at it. The controllers keep their own
+    /// timetable and their own power-cut setting; the window closing is not a reason to override
+    /// either.
+    /// </para>
+    /// <para>
+    /// Flushed rather than left, because changes go out paced, and a scene picked a moment before
+    /// closing could otherwise still be waiting its turn when the process ends.
+    /// </para>
+    /// <para>
+    /// It also used to save whatever was outstanding, without asking. Whether to save is a
+    /// question, and the window asks it before this runs.
     /// </para>
     /// </summary>
-    public async Task TurnEverythingOffAsync()
+    public async Task ShutDownAsync()
     {
         foreach (DeviceViewModel device in Devices)
         {
             try
             {
-                await device.Device.Http.ApplyAsync(new WledState { On = false });
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                await device.Device.FlushAsync(timeout.Token);
             }
-            catch (Exception ex) when (ex is WledException or HttpRequestException or TaskCanceledException)
+            catch (Exception ex) when (
+                ex is WledException or HttpRequestException or OperationCanceledException)
             {
-                // Unreachable on the way out. Nothing useful left to do about it.
+                // A controller that has gone away must not hold the window open.
             }
         }
-    }
-
-    /// <summary>
-    /// Everything that has to happen before the window goes away: keep the work, then put the
-    /// lights out.
-    /// <para>
-    /// Saving comes first because losing an evening's tracing matters more than the lights, and
-    /// a controller that hangs while being switched off must not take the save down with it.
-    /// </para>
-    /// <para>
-    /// Switching off on exit is deliberate for now, while the app is still being built: leaving a
-    /// house lit because a window got closed is a worse surprise than it going dark.
-    /// </para>
-    /// </summary>
-    /// <summary>
-    /// Puts the lights out on the way out. Does not save.
-    /// <para>
-    /// It used to save whatever was outstanding, without asking. That made the Save button and the
-    /// unsaved badge decorative, made closing slow enough to look hung while two controllers wrote
-    /// to flash, and meant a change someone was in the middle of regretting was written to the
-    /// house by shutting the app. Whether to save is a question, and the window asks it.
-    /// </para>
-    /// </summary>
-    public async Task ShutDownAsync()
-    {
-        Status = "Turning the lights off...";
-        await TurnEverythingOffAsync();
     }
 
     private void RebuildPresetCatalog()

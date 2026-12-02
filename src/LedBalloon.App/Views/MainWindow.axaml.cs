@@ -152,7 +152,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Asks about unsaved work, then puts the lights out on the way out.
+    /// Asks about unsaved work, then sends whatever is still waiting, and leaves the house lit.
     /// <para>
     /// The close is cancelled once so the question can be put and the lights answered, then
     /// re-issued. Neither step survives the process exiting underneath it.
