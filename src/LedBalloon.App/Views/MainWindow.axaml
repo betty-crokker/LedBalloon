@@ -102,15 +102,16 @@
                 Background="#B0413E" Foreground="White"
                 IsVisible="{Binding HasClockTrouble}"
                 ToolTip.Tip="{Binding ClockTrouble}"
+                x:Name="ClockTroubleChip"
                 AutomationProperties.AutomationId="ClockTrouble">
           <TextBlock Text="{Binding ClockTroubleTitle}" FontSize="12" Foreground="White" />
           <Button.Flyout>
             <Flyout Placement="TopEdgeAlignedRight">
-              <StackPanel Spacing="8" MaxWidth="520">
+              <StackPanel Spacing="8" MaxWidth="420">
                 <TextBlock Text="Timers will fire at the wrong time" FontWeight="SemiBold" />
                 <TextBlock Text="{Binding ClockTrouble}" TextWrapping="Wrap" />
                 <TextBlock Classes="hint" Text="{Binding ClockFixNote}" TextWrapping="Wrap" />
-                <Button Content="Fix it" Command="{Binding FixClocksCommand}" HorizontalAlignment="Left" />
+                <Button Content="Fix it" Click="OnFixClocks" IsEnabled="{Binding HasClockTrouble}" HorizontalAlignment="Left" />
               </StackPanel>
             </Flyout>
           </Button.Flyout>
@@ -122,16 +123,17 @@
                 Background="#C9821B" Foreground="White"
                 IsVisible="{Binding HasOutputTrouble}"
                 ToolTip.Tip="{Binding OutputTrouble}"
+                x:Name="OutputTroubleChip"
                 AutomationProperties.AutomationId="OutputTrouble">
           <TextBlock Text="{Binding OutputTroubleTitle}" FontSize="12" Foreground="White" />
           <Button.Flyout>
             <Flyout Placement="TopEdgeAlignedRight">
-              <StackPanel Spacing="8" MaxWidth="520">
+              <StackPanel Spacing="8" MaxWidth="420">
                 <TextBlock Text="Outputs that don't match the segments" FontWeight="SemiBold" />
                 <TextBlock Text="{Binding OutputTrouble}" TextWrapping="Wrap" />
                 <TextBlock Classes="hint" TextWrapping="Wrap"
                            Text="Fix it sets each output to what its segments add up to, and removes empty outputs at the end of the list. An empty output between two in use is left alone, because removing it would move the segments after it. The lights are put back as they were afterwards." />
-                <Button Content="Fix it" Command="{Binding TidyOutputsCommand}" HorizontalAlignment="Left" />
+                <Button Content="Fix it" Click="OnTidyOutputs" IsEnabled="{Binding HasOutputTrouble}" HorizontalAlignment="Left" />
               </StackPanel>
             </Flyout>
           </Button.Flyout>
@@ -149,7 +151,7 @@
           <TextBlock Text="Unsaved changes" FontSize="12" Foreground="White" />
           <Button.Flyout>
             <Flyout Placement="TopEdgeAlignedRight">
-              <StackPanel Spacing="6" MaxWidth="520">
+              <StackPanel Spacing="6" MaxWidth="420">
                 <TextBlock Text="Not saved yet" FontWeight="SemiBold" />
                 <TextBlock Text="{Binding UnsavedSummary}" TextWrapping="Wrap" />
               </StackPanel>

@@ -47,6 +47,34 @@ public partial class MainWindow : Window
     private void OnUnsavedPointerEntered(object? sender, PointerEventArgs e) =>
         ViewModel?.RefreshUnsavedSummary();
 
+    /// <summary>"Fix it" on the outputs warning: closes the warning's panel, then does the fix.</summary>
+    private async void OnTidyOutputs(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        await CloseThenAsync(OutputTroubleChip, ViewModel?.TidyOutputsCommand);
+
+    /// <summary>"Fix it" on the clock warning, the same way.</summary>
+    private async void OnFixClocks(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        await CloseThenAsync(ClockTroubleChip, ViewModel?.FixClocksCommand);
+
+    /// <summary>
+    /// Closes a warning's panel, then runs its fix.
+    /// </summary>
+    /// <remarks>
+    /// In that order, and by hand rather than through a command binding on the button. The panel
+    /// belongs to the warning button, which hides itself the moment the fix leaves nothing to warn
+    /// about - and a flyout whose button has gone is left on screen with nothing to close it, which
+    /// is where "Fix it" left the outputs panel. Closing it first also means the binding that
+    /// found the command is not torn down under the button while it is running it.
+    /// </remarks>
+    private static async Task CloseThenAsync(Button chip, CommunityToolkit.Mvvm.Input.IAsyncRelayCommand? fix)
+    {
+        chip.Flyout?.Hide();
+
+        if (fix is not null && fix.CanExecute(null))
+        {
+            await fix.ExecuteAsync(null);
+        }
+    }
+
     // ---- Dragging a run along its output, or onto another one -------------------------------------
 
     /// <summary>
