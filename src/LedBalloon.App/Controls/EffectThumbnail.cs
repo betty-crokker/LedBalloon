@@ -70,37 +70,135 @@ public static class EffectThumbnail
     {
         ArgumentNullException.ThrowIfNull(like);
 
-        if (!_drawable)
+        if (!_drawable || Pixels(effect, names, like, palette, timing) is not { } rows)
         {
             return null;
         }
+
+        try
+        {
+            var image = new WriteableBitmap(
+                new PixelSize(Width, Height), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
+
+            using (ILockedFramebuffer buffer = image.Lock())
+            {
+                // Row by row, because a locked framebuffer may pad its rows.
+                for (int row = 0; row < Height; row++)
+                {
+                    Marshal.Copy(rows, row * Width, buffer.Address + (row * buffer.RowBytes), Width);
+                }
+            }
+
+            return image;
+        }
+        catch (InvalidOperationException)
+        {
+            // Avalonia has no render interface, so there is nothing to make a bitmap with. Losing a
+            // picture is not a reason to fail filling the list it was going in.
+            _drawable = false;
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The stamp's colours, one ARGB value per pixel, row by row - or null when the effect is not one
+    /// the app can run. Apart from the bitmap so it can be checked without a screen to draw on.
+    /// </summary>
+    internal static int[]? Pixels(
+        int effect,
+        IReadOnlyList<string>? names,
+        WledSegment like,
+        WledPalette? palette,
+        ControllerTiming timing)
+    {
+        ArgumentNullException.ThrowIfNull(like);
 
         var wled = new WledSegment
         {
             Id = like.Id,
             Effect = effect,
             Palette = like.Palette,
-            Speed = like.Speed,
+
+            // WLED's own default, not this segment's. The stamps are for telling effects apart,
+            // and a scene that happens to run slowly made Colorloop's stamp a still block of one
+            // colour - the same effect looked different depending on which scene the list was
+            // opened from. The palette and colours stay the segment's: those are what picking the
+            // effect would actually show here.
+            Speed = DefaultSpeed,
             Intensity = like.Intensity,
             Colors = like.Colors,
         };
 
-        EffectSimulation? sim = EffectLibrary.Simulate(
+        EffectSimulation? Start() => EffectLibrary.Simulate(
             wled, Leds, names, palette, timing.IntervalMilliseconds, timing.FrameTimeMilliseconds);
 
-        if (sim is null)
+        if (Start() is not { } sim)
         {
             return null;
         }
 
+        int[] rows = Rows(sim, FrameStep);
+
+        // An effect that changes the whole run together, slowly, looks the same in every one of
+        // eighteen frames a thirtieth of a second apart: Colorloop at speed 28 came out as a solid
+        // block of the palette's first colour, which says nothing about it at all. So when the rows
+        // barely differ, it is drawn again over seconds rather than a fraction of one - and then the
+        // stamp shows it walking down the palette. An effect that really does stand still stays a
+        // solid block either way.
+        if (AllAlike(rows) && Start() is { } slower)
+        {
+            rows = Rows(slower, SlowStep);
+        }
+
+        return rows;
+    }
+
+    /// <summary>The speed every stamp is drawn at: WLED's default for a new segment.</summary>
+    private const byte DefaultSpeed = 128;
+
+    /// <summary>Milliseconds between rows normally: about one frame, so motion along the run shows.</summary>
+    private const int FrameStep = 33;
+
+    /// <summary>
+    /// Milliseconds between rows for an effect that changes the whole run at once: eighteen rows of
+    /// this is nine seconds, enough for a colour loop at a low speed to get somewhere.
+    /// </summary>
+    private const int SlowStep = 500;
+
+    /// <summary>
+    /// True when no colour in the stamp differs from the one above it in the same column by more
+    /// than a little - the stamp shows one instant however many rows it has.
+    /// </summary>
+    internal static bool AllAlike(int[] rows)
+    {
+        const int Little = 6;
+
+        for (int i = Width; i < rows.Length; i++)
+        {
+            int a = rows[i], b = rows[i - Width];
+
+            if (Math.Abs(((a >> 16) & 0xFF) - ((b >> 16) & 0xFF)) > Little ||
+                Math.Abs(((a >> 8) & 0xFF) - ((b >> 8) & 0xFF)) > Little ||
+                Math.Abs((a & 0xFF) - (b & 0xFF)) > Little)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>The stamp's pixels: the run across, frames down, newest at the top.</summary>
+    private static int[] Rows(EffectSimulation sim, int step)
+    {
         var rows = new int[Width * Height];
         double span = 1d / Width;
 
         for (int row = Height - 1; row >= 0; row--)
         {
-            // Advanced by a frame between rows, so the stamp shows motion rather than one instant
-            // eighteen times. Newest at the top, the same way round as the preview.
-            sim.Advance(33);
+            // Advanced between rows, so the stamp shows motion rather than one instant eighteen
+            // times. Newest at the top, the same way round as the preview.
+            sim.Advance(step);
 
             RgbColor[] pixels = sim.Segment.Pixels;
             int last = pixels.Length - 1;
@@ -133,28 +231,6 @@ public static class EffectThumbnail
             }
         }
 
-        try
-        {
-            var image = new WriteableBitmap(
-                new PixelSize(Width, Height), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
-
-            using (ILockedFramebuffer buffer = image.Lock())
-            {
-                // Row by row, because a locked framebuffer may pad its rows.
-                for (int row = 0; row < Height; row++)
-                {
-                    Marshal.Copy(rows, row * Width, buffer.Address + (row * buffer.RowBytes), Width);
-                }
-            }
-
-            return image;
-        }
-        catch (InvalidOperationException)
-        {
-            // Avalonia has no render interface, so there is nothing to make a bitmap with. Losing a
-            // picture is not a reason to fail filling the list it was going in.
-            _drawable = false;
-            return null;
-        }
+        return rows;
     }
 }
