@@ -40,8 +40,8 @@ public class TheSaveSaysWhatItIsDoingTests(UiThreadFixture ui) : IDisposable
         (MainViewModel app, Spy spy, _) = await SavingAsync();
 
         // In the order they happen, because the point of showing them is to account for the wait.
-        // No timetable step: nothing here touched the timetable or moved a preset, and naming the
-        // step anyway read as the timetable being written when nobody had changed it.
+        // No timetable step and no power-cut step: nothing here touched either or moved a preset,
+        // and running them anyway read every controller's configuration to find nothing to do.
         Assert.Equal(
             [
                 "Writing the layout",
@@ -50,7 +50,6 @@ public class TheSaveSaysWhatItIsDoingTests(UiThreadFixture ui) : IDisposable
                 "Moving the segment boundaries to match",
                 "Putting the scenes on the controllers",
                 "Repairing the presets that were asked about",
-                "Saying what to come back to after a power cut",
             ],
             spy.Steps);
 

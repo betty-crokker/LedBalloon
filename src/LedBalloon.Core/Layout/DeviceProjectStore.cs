@@ -55,21 +55,40 @@ public sealed class DeviceProjectStore : IProjectStore, IDisposable
     public Task<bool> IsWritableAsync(CancellationToken cancellationToken = default) =>
         _files.SupportsWritesAsync(cancellationToken);
 
-    public async Task<LedBalloonProject?> LoadAsync(CancellationToken cancellationToken = default)
+    public async Task<LedBalloonProject?> LoadAsync(CancellationToken cancellationToken = default) =>
+        ProjectSerialization.FromUtf8(await LoadBytesAsync(cancellationToken).ConfigureAwait(false));
+
+    /// <summary>The stored project exactly as it sits on the device, or null when there is none.</summary>
+    public async Task<byte[]?> LoadBytesAsync(CancellationToken cancellationToken = default)
     {
         byte[]? content = await _files.DownloadAsync(ProjectFile, cancellationToken).ConfigureAwait(false);
 
-        content ??= await _files.DownloadAsync(LegacyProjectFile, cancellationToken)
+        return content ?? await _files.DownloadAsync(LegacyProjectFile, cancellationToken)
             .ConfigureAwait(false);
-
-        return ProjectSerialization.FromUtf8(content);
     }
 
-    public async Task SaveAsync(LedBalloonProject project, CancellationToken cancellationToken = default)
+    public Task SaveAsync(LedBalloonProject project, CancellationToken cancellationToken = default) =>
+        SaveAsync(project, previous: null, cancellationToken);
+
+    /// <param name="previous">
+    /// What the device held, when it was read a moment ago - kept as the backup rather than read a
+    /// second time. Null reads it here.
+    /// </param>
+    public async Task SaveAsync(
+        LedBalloonProject project,
+        byte[]? previous,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(project);
 
-        await BackUpAsync(cancellationToken).ConfigureAwait(false);
+        if (previous is { Length: > 0 })
+        {
+            await KeepAsync(previous, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            await BackUpAsync(cancellationToken).ConfigureAwait(false);
+        }
 
         await _files.UploadAsync(
             ProjectFile,
@@ -77,8 +96,31 @@ public sealed class DeviceProjectStore : IProjectStore, IDisposable
             "application/json",
             cancellationToken).ConfigureAwait(false);
 
-        // Only now that the new file is on the device and read back.
-        await MigrateLegacyFilesAsync(cancellationToken).ConfigureAwait(false);
+        // Only now that the new file is on the device and read back. Once per controller per run:
+        // the files under the old name were moved long ago, and looking for them again was four
+        // trips to every controller on every save.
+        if (Migrated.TryAdd(_host, true))
+        {
+            await MigrateLegacyFilesAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>The controllers whose files under the old name have been dealt with since this started.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Migrated =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Writes what was there before as the backup.</summary>
+    private async Task KeepAsync(byte[] previous, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _files.UploadAsync(BackupFile, previous, "application/json", cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is WledException or HttpRequestException or TaskCanceledException)
+        {
+            // The device would not take it. Never a reason to block the save.
+        }
     }
 
     /// <summary>

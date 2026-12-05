@@ -142,15 +142,40 @@ public static class ScenePublisher
         Func<DriftReport, Task<DriftChoice>>? onDrift = null,
         CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(controllerKey);
         ArgumentException.ThrowIfNullOrWhiteSpace(host);
+
+        await using PresetBook book = await PresetBook.OpenAsync(host, cancellationToken).ConfigureAwait(false);
+
+        ScenePublication result = await PublishAsync(
+            controllerKey, book, preset, previousName, expectedHash, onDrift).ConfigureAwait(false);
+
+        await book.FlushAsync(cancellationToken).ConfigureAwait(false);
+        return result;
+    }
+
+    /// <summary>
+    /// Publishes into a controller's preset file already read, changing it in memory only.
+    /// <see cref="PresetBook.FlushAsync"/> writes it back, once, however many scenes changed.
+    /// <para>
+    /// For a whole save. Every scene used to read the file afresh and write it back with a backup
+    /// beside it: ten scenes on three controllers was thirty reads of the file before anything was
+    /// known to have changed, at a tenth of a second or more each, and a write and a backup for
+    /// every scene that had.
+    /// </para>
+    /// </summary>
+    public static async Task<ScenePublication> PublishAsync(
+        string controllerKey,
+        PresetBook book,
+        WledPreset preset,
+        string? previousName = null,
+        string? expectedHash = null,
+        Func<DriftReport, Task<DriftChoice>>? onDrift = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(controllerKey);
+        ArgumentNullException.ThrowIfNull(book);
         ArgumentNullException.ThrowIfNull(preset);
 
-        using var files = new WledFileSystemClient(host);
-
-        byte[]? current = await files.DownloadAsync("presets.json", cancellationToken).ConfigureAwait(false);
-        JsonObject presets = ReadPresets(host, current);
-
+        JsonObject presets = book.Presets;
         PublishPlan plan = PlanFor(presets, preset, previousName, expectedHash);
 
         if (!plan.Changed)
@@ -179,17 +204,9 @@ public static class ScenePublisher
             }
         }
 
-        // Keep what is being replaced. Presets are the one thing on these boxes that nobody else
-        // has a copy of.
-        if (current is { Length: > 0 })
-        {
-            await files.UploadAsync("presets.bak.json", current, "application/json", cancellationToken)
-                .ConfigureAwait(false);
-        }
-
         JsonNode? built = ToNode(preset);
         presets[plan.Slot.ToString(System.Globalization.CultureInfo.InvariantCulture)] = built;
-        await UploadAsync(files, presets, cancellationToken).ConfigureAwait(false);
+        book.Changed = true;
 
         return new ScenePublication(
             controllerKey,
@@ -198,6 +215,46 @@ public static class ScenePublisher
             Hash: Hash(built),
             Drift: plan.Drifted ? DriftChoice.Replace : null);
     }
+
+    /// <summary>
+    /// Removes the preset of this name from a preset file already read, in memory. Returns the slot
+    /// it was in, or null when there was none.
+    /// </summary>
+    public static int? Remove(PresetBook book, string name)
+    {
+        ArgumentNullException.ThrowIfNull(book);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+
+        if (FindSlot(book.Presets, name) is not { } slot)
+        {
+            return null;
+        }
+
+        book.Presets.Remove(slot.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        book.Changed = true;
+        return slot;
+    }
+
+    /// <summary>Writes a changed preset file back, with the one it replaces kept beside it.</summary>
+    internal static async Task WriteBackAsync(
+        WledFileSystemClient files,
+        byte[]? replaced,
+        JsonObject presets,
+        CancellationToken cancellationToken)
+    {
+        // Keep what is being replaced. Presets are the one thing on these boxes that nobody else
+        // has a copy of.
+        if (replaced is { Length: > 0 })
+        {
+            await files.UploadAsync("presets.bak.json", replaced, "application/json", cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        await UploadAsync(files, presets, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Reads a controller's preset file, or an empty one when it has none.</summary>
+    internal static JsonObject Read(string host, byte[]? current) => ReadPresets(host, current);
 
     /// <summary>
     /// Works out which slot a preset would land in on a given preset file, and whether writing it

@@ -171,31 +171,43 @@ public static class ProjectSync
         // Someone else may have saved since this copy was loaded. Overwriting them silently is the
         // one failure that loses work nobody can get back, so check before writing rather than
         // after. The check costs one read per controller.
+        // Every controller at once: each is a separate box answering on its own, and asking them in
+        // turn made this take three times as long as the slowest of them.
+        List<SyncTarget> targets = [.. controllers];
+
+        (byte[]? Bytes, LedBalloonProject? Stored, bool Read)[] probes = await Task.WhenAll(
+            targets.Select(async target =>
+            {
+                try
+                {
+                    using var probe = new DeviceProjectStore(target.Host);
+
+                    // The whole file, which is what reading the revision costs anyway - so what the
+                    // controller holds is in hand and can be compared rather than overwritten blind,
+                    // and kept as the backup rather than read a second time to make one.
+                    byte[]? bytes = await probe.LoadBytesAsync(cancellationToken).ConfigureAwait(false);
+                    return (bytes, ProjectSerialization.FromUtf8(bytes), true);
+                }
+                catch (Exception ex) when (ex is WledException or HttpRequestException or TaskCanceledException)
+                {
+                    // Unreachable now means it will simply fail the write below and be reported there.
+                    return ((byte[]?)null, (LedBalloonProject?)null, false);
+                }
+            })).ConfigureAwait(false);
+
         var stale = new List<string>();
         var held = new List<string?>();
 
-        foreach (SyncTarget target in controllers)
+        for (int i = 0; i < targets.Count; i++)
         {
-            try
+            LedBalloonProject? stored = probes[i].Stored;
+
+            if (stored?.Revision > project.Revision)
             {
-                using var probe = new DeviceProjectStore(target.Host);
-
-                // The whole file, which is what reading the revision costs anyway - so what the
-                // controller holds is in hand and can be compared rather than overwritten blind.
-                LedBalloonProject? stored = await probe.LoadAsync(cancellationToken).ConfigureAwait(false);
-
-                if (stored?.Revision > project.Revision)
-                {
-                    stale.Add($"{target.Name} already holds revision {stored.Revision}");
-                }
-
-                held.Add(stored?.Fingerprint());
+                stale.Add($"{targets[i].Name} already holds revision {stored.Revision}");
             }
-            catch (Exception ex) when (ex is WledException or HttpRequestException or TaskCanceledException)
-            {
-                // Unreachable now means it will simply fail the write below and be reported there.
-                held.Add(null);
-            }
+
+            held.Add(probes[i].Read ? stored?.Fingerprint() : null);
         }
 
         if (stale.Count > 0 && !force)
@@ -242,10 +254,9 @@ public static class ProjectSync
         project.Revision++;
         project.SavedUtc = DateTimeOffset.UtcNow;
 
-        var savedTo = new List<string>();
-        var failures = new List<string>();
-
-        foreach (SyncTarget target in controllers)
+        // Every controller at once, for the same reason as the reading above. Reported in the
+        // controllers' own order whatever order they finish in.
+        string?[] outcomes = await Task.WhenAll(targets.Select(async (target, i) =>
         {
             try
             {
@@ -254,7 +265,7 @@ public static class ProjectSync
                 // The whole house, the same bytes, to every controller. A few kilobytes each buys
                 // the property that losing a box costs nothing but the box - including the traced
                 // lines on the photo, which are the slowest thing here to redo.
-                await store.SaveAsync(project, cancellationToken).ConfigureAwait(false);
+                await store.SaveAsync(project, probes[i].Bytes, cancellationToken).ConfigureAwait(false);
 
                 if (storePhoto)
                 {
@@ -262,11 +273,26 @@ public static class ProjectSync
                         .ConfigureAwait(false);
                 }
 
-                savedTo.Add(target.Name);
+                return null;
             }
             catch (Exception ex)
             {
-                failures.Add($"{target.Name}: {ex.Message}");
+                return $"{target.Name}: {ex.Message}";
+            }
+        })).ConfigureAwait(false);
+
+        var savedTo = new List<string>();
+        var failures = new List<string>();
+
+        for (int i = 0; i < targets.Count; i++)
+        {
+            if (outcomes[i] is { } failed)
+            {
+                failures.Add(failed);
+            }
+            else
+            {
+                savedTo.Add(targets[i].Name);
             }
         }
 

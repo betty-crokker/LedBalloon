@@ -130,7 +130,38 @@ public sealed class WledConfigClient
     /// them wants to know this about ESP32s.
     /// </para>
     /// </remarks>
+    /// <summary>
+    /// When true, the configuration is read from the controller once and the same document answers
+    /// every later question this client is asked, until it writes something.
+    /// <para>
+    /// For reading the timetable, the power-cut setting and the location together: three questions
+    /// about one file, which were three trips to the controller's flash for the same bytes. Off by
+    /// default, because a client kept around would otherwise go on answering from a file the
+    /// controller has since changed.
+    /// </para>
+    /// </summary>
+    public bool RemembersWhatItRead { get; set; }
+
+    private string? _remembered;
+
     private async Task<string> ReadConfigurationTextAsync(CancellationToken cancellationToken)
+    {
+        if (RemembersWhatItRead && _remembered is { } already)
+        {
+            return already;
+        }
+
+        string read = await ReadConfigurationFromControllerAsync(cancellationToken).ConfigureAwait(false);
+
+        if (RemembersWhatItRead)
+        {
+            _remembered = read;
+        }
+
+        return read;
+    }
+
+    private async Task<string> ReadConfigurationFromControllerAsync(CancellationToken cancellationToken)
     {
         for (int attempt = 1; ; attempt++)
         {
@@ -433,6 +464,9 @@ public sealed class WledConfigClient
         CancellationToken cancellationToken,
         bool restart = false)
     {
+        // Whatever this client remembered is about to stop being true.
+        _remembered = null;
+
         JsonObject? showing = await ReadShowingAsync(cancellationToken).ConfigureAwait(false);
 
         using var content = new StringContent(
@@ -983,6 +1017,8 @@ public sealed class WledConfigClient
         };
 
         using var body = new StringContent(patch.ToJsonString(), Encoding.UTF8, "application/json");
+
+        _remembered = null;
 
         using HttpResponseMessage write = await _http.PostAsync("json/cfg", body, cancellationToken)
             .ConfigureAwait(false);

@@ -861,10 +861,11 @@ public sealed partial class MainViewModel : ViewModelBase
 
         _pendingOutputSettings.Clear();
 
-        foreach (DeviceViewModel device in Devices)
+        await OnEveryControllerAsync(async device =>
         {
             await device.RefreshOutputsAsync();
-        }
+            return true;
+        });
 
         return written;
     }
@@ -1345,8 +1346,17 @@ public sealed partial class MainViewModel : ViewModelBase
                 // that ends by reading the controllers back - and that read fills the same picker
                 // this is about, so a choice made here would be overwritten by the old value before
                 // it was ever sent.
-                progress?.Say("Saying what to come back to after a power cut");
-                (int boots, List<string> bootTrouble) = await WriteBootStateAsync();
+                // Only when there is something it could have to do: the setting was changed, or a
+                // scene was written or a preset repaired, either of which can move the slot it names.
+                // It read every controller's configuration on every save otherwise, to find each
+                // time that nothing had changed.
+                (int boots, List<string> bootTrouble) = (0, []);
+
+                if (BootStateChanged || published > 0 || repairing)
+                {
+                    progress?.Say("Saying what to come back to after a power cut");
+                    (boots, bootTrouble) = await WriteBootStateAsync();
+                }
 
                 if (boots > 0)
                 {
@@ -1450,20 +1460,18 @@ public sealed partial class MainViewModel : ViewModelBase
     /// <returns>How many controllers were actually written to.</returns>
     private async Task<int> PushOutputLengthsAsync()
     {
-        int written = 0;
-
-        foreach (DeviceViewModel device in Devices)
+        int written = await OnEveryControllerAsync(async device =>
         {
             if (device.DeviceKey is not { } key)
             {
-                continue;
+                return false;
             }
 
             IReadOnlyList<(int Number, int Length)> wanted = Project.OutputLengths(key);
 
             if (wanted.Count == 0)
             {
-                continue;
+                return false;
             }
 
             // By position, and only as far as the layout has anything to say. An output with no
@@ -1474,22 +1482,39 @@ public sealed partial class MainViewModel : ViewModelBase
                 lengths[number - 1] = length;
             }
 
-            if (await new WledConfigClient(device.Host).SetLedOutputLengthsAsync(lengths))
-            {
-                written++;
-            }
-        }
+            return await new WledConfigClient(device.Host).SetLedOutputLengthsAsync(lengths);
+        });
 
         if (written > 0)
         {
             // The controller re-reads its wiring on a configuration write, so ours is now stale.
-            foreach (DeviceViewModel device in Devices)
+            await OnEveryControllerAsync(async device =>
             {
                 await device.RefreshOutputsAsync();
-            }
+                return true;
+            });
         }
 
         return written;
+    }
+
+    /// <summary>
+    /// Does one piece of work on every controller at once, and says how many of them it changed.
+    /// <para>
+    /// At once, because each controller is a separate box on the network answering on its own, and
+    /// a request to one takes a tenth to a quarter of a second whatever the other two are doing.
+    /// Every step of a save used to go round them in turn, so each step took three times as long as
+    /// its slowest controller instead of as long as it.
+    /// </para>
+    /// <para>
+    /// Started from the UI thread, and the work resumes there between requests, so nothing it
+    /// touches in the view model is touched from two threads at once - only the waiting overlaps.
+    /// </para>
+    /// </summary>
+    private async Task<int> OnEveryControllerAsync(Func<DeviceViewModel, Task<bool>> work)
+    {
+        bool[] changed = await Task.WhenAll(Devices.ToList().Select(work));
+        return changed.Count(c => c);
     }
 
     /// <summary>Reads the newest layout off the controllers and adopts it.</summary>
@@ -2474,18 +2499,17 @@ public sealed partial class MainViewModel : ViewModelBase
     private async Task<int> PushGeometryAsync()
     {
         IReadOnlyDictionary<string, WledState> byController = SceneResolver.ResolveGeometry(Project);
-        int sent = 0;
 
-        foreach ((string key, WledState state) in byController)
+        return await OnEveryControllerAsync(async device =>
         {
-            if (DeviceFor(key) is { } device)
+            if (device.DeviceKey is not { } key || !byController.TryGetValue(key, out WledState? state))
             {
-                await device.Device.ApplyNowAsync(state);
-                sent++;
+                return false;
             }
-        }
 
-        return sent;
+            await device.Device.ApplyNowAsync(state);
+            return true;
+        });
     }
 
     /// <summary>
@@ -2515,98 +2539,134 @@ public sealed partial class MainViewModel : ViewModelBase
         _driftKept.Clear();
         _driftSkipped.Clear();
 
-        foreach (Scene scene in Project.Scenes)
+        // One question on screen at a time. The controllers are published side by side, and two of
+        // them finding an edit made in the WLED app would otherwise ask both at once.
+        using var asking = new SemaphoreSlim(1, 1);
+
+        async Task<DriftChoice> Settle(Scene scene, DriftReport report)
         {
-            foreach (DeviceViewModel device in Devices)
+            await asking.WaitAsync();
+
+            try
             {
-                if (device.DeviceKey is not { } key || Project.SegmentsOn(key).Count == 0)
-                {
-                    continue;
-                }
-
-                // A scene that names no run on this box has nothing to say here. Publishing anyway
-                // would put an adopted "Bpm" on North that blacks it out, which is neither what the
-                // scene means nor what the preset it came from does.
-                if (!Mentions(scene, key))
-                {
-                    if (scene.PublishedAs is { Length: > 0 } stale &&
-                        await ScenePublisher.RemoveAsync(device.Host, stale) is not null)
-                    {
-                        removed.Add(stale);
-                    }
-
-                    scene.Published.Remove(key);
-                    continue;
-                }
-
-                WledPreset preset = ScenePublisher.BuildFor(Project, scene, key);
-
-                // The house's palettes put on this controller and the preset pointed at where they
-                // sit here. Before the comparison, not after: a palette landing in a different slot
-                // changes the preset, and comparing the un-remapped one would call it unchanged.
-                if (await HousePalettes.ToControllerAsync(
-                        Project, device.Host, await FilesOnAsync(device), preset.Segments) > 0)
-                {
-                    anyPalettes = true;
-                }
-
-                Scene target = scene;
-
-                ScenePublication result = await ScenePublisher.PublishAsync(
-                    key,
-                    device.Host,
-                    preset,
-                    scene.PublishedAs,
-                    scene.Published.GetValueOrDefault(key),
-                    report => SettleDriftAsync(target, report));
-
-                if (result.Written)
-                {
-                    published.Add(scene.Id);
-                }
-
-                // What the controller holds now, so that next time we can tell an edit made there
-                // from the scene itself having moved on.
-                if (result.Hash is { Length: > 0 } written)
-                {
-                    scene.Published[key] = written;
-                }
-                else
-                {
-                    scene.Published.Remove(key);
-                }
+                return await SettleDriftAsync(scene, report);
             }
-
-            // Recorded once the controllers have it, so a rename knows which slot to land in and
-            // the list can say whether the timers can reach this yet.
-            scene.PublishedAs = scene.Name;
+            finally
+            {
+                asking.Release();
+            }
         }
 
-        // Scenes deleted since the last save. Their published copies go now, which is safe because
-        // deleting is refused while a timer points at one.
-        foreach (string name in _scenesToUnpublish)
+        // Every controller at once, each reading its preset file once, publishing every scene into
+        // it and writing it back once. It used to be one scene at a time across the controllers in
+        // turn, with the whole file read again for every scene on every box - thirty reads before
+        // anything was known to have changed, every one of them waiting for the last.
+        async Task PublishTo(DeviceViewModel device)
         {
-            foreach (DeviceViewModel device in Devices)
+            await using PresetBook book = await PresetBook.OpenAsync(device.Host);
+
+            if (device.DeviceKey is { } key && Project.SegmentsOn(key).Count > 0)
             {
-                if (await ScenePublisher.RemoveAsync(device.Host, name) is not null)
+                foreach (Scene scene in Project.Scenes)
                 {
-                    removed.Add(name);
+                    // A scene that names no run on this box has nothing to say here. Publishing
+                    // anyway would put an adopted "Bpm" on North that blacks it out, which is
+                    // neither what the scene means nor what the preset it came from does.
+                    if (!Mentions(scene, key))
+                    {
+                        if (scene.PublishedAs is { Length: > 0 } stale &&
+                            ScenePublisher.Remove(book, stale) is not null)
+                        {
+                            lock (removed)
+                            {
+                                removed.Add(stale);
+                            }
+                        }
+
+                        scene.Published.Remove(key);
+                        continue;
+                    }
+
+                    WledPreset preset = ScenePublisher.BuildFor(Project, scene, key);
+
+                    // The house's palettes put on this controller and the preset pointed at where
+                    // they sit here. Before the comparison, not after: a palette landing in a
+                    // different slot changes the preset, and comparing the un-remapped one would
+                    // call it unchanged.
+                    if (await HousePalettes.ToControllerAsync(
+                            Project, device.Host, await FilesOnAsync(device), preset.Segments) > 0)
+                    {
+                        anyPalettes = true;
+                    }
+
+                    Scene target = scene;
+
+                    ScenePublication result = await ScenePublisher.PublishAsync(
+                        key,
+                        book,
+                        preset,
+                        scene.PublishedAs,
+                        scene.Published.GetValueOrDefault(key),
+                        report => Settle(target, report));
+
+                    if (result.Written)
+                    {
+                        lock (published)
+                        {
+                            published.Add(scene.Id);
+                        }
+                    }
+
+                    // What the controller holds now, so that next time we can tell an edit made
+                    // there from the scene itself having moved on.
+                    lock (scene.Published)
+                    {
+                        if (result.Hash is { Length: > 0 } written)
+                        {
+                            scene.Published[key] = written;
+                        }
+                        else
+                        {
+                            scene.Published.Remove(key);
+                        }
+                    }
                 }
             }
+
+            // Scenes deleted since the last save. Their published copies go now, which is safe
+            // because deleting is refused while a timer points at one.
+            foreach (string name in _scenesToUnpublish)
+            {
+                if (ScenePublisher.Remove(book, name) is not null)
+                {
+                    lock (removed)
+                    {
+                        removed.Add(name);
+                    }
+                }
+            }
+
+            if (await book.FlushAsync())
+            {
+                // The timetable names its entries by what the slots hold, and some just changed.
+                await device.Device.RefreshPresetsAsync();
+            }
+        }
+
+        await Task.WhenAll(Devices.ToList().Select(PublishTo));
+
+        // Recorded once the controllers have it, so a rename knows which slot to land in and the
+        // list can say whether the timers can reach this yet.
+        foreach (Scene scene in Project.Scenes)
+        {
+            scene.PublishedAs = scene.Name;
         }
 
         _scenesToUnpublish.Clear();
 
-        if (published.Count > 0 || removed.Count > 0)
-        {
-            foreach (DeviceViewModel device in Devices)
-            {
-                await device.Device.RefreshPresetsAsync();
-            }
-
-            // The schedule names its entries by what the slots hold, and some of them just changed.
-            await LoadScheduleAsync();
-        }
+        // No timetable read here. The save that called this goes on to check the timetable whenever
+        // something was published or removed, and that ends by reading it back; reading it here too
+        // was the same three controllers asked the same question twice in a row.
 
         if (anyPalettes)
         {
@@ -2614,7 +2674,6 @@ public sealed partial class MainViewModel : ViewModelBase
             // from that list.
             await LoadPalettesAsync();
         }
-
         return published.Count + removed.Count;
     }
 
@@ -7713,22 +7772,26 @@ public sealed partial class MainViewModel : ViewModelBase
     /// </summary>
     internal async Task LoadLocationAsync()
     {
-        var read = new List<(DeviceViewModel Device, ControllerClock Clock)>();
-
-        foreach (DeviceViewModel device in Devices)
-        {
-            try
+        // Every controller at once, and kept in the controllers' own order for the sentences.
+        (DeviceViewModel Device, ControllerClock? Clock)[] asked = await Task.WhenAll(
+            Devices.ToList().Select(async device =>
             {
-                (HouseLocation? where, int? tz, bool syncing) =
-                    await ConfigClientFor(device.Host).GetLocationAsync();
+                try
+                {
+                    (HouseLocation? where, int? tz, bool syncing) =
+                        await ReaderFor(device).GetLocationAsync();
 
-                read.Add((device, new ControllerClock(where, tz, syncing)));
-            }
-            catch (Exception ex) when (ex is WledException or HttpRequestException or TaskCanceledException)
-            {
-                // A controller that will not say where it is does not stop the others being read.
-            }
-        }
+                    return (device, (ControllerClock?)new ControllerClock(where, tz, syncing));
+                }
+                catch (Exception ex) when (ex is WledException or HttpRequestException or TaskCanceledException)
+                {
+                    // A controller that will not say where it is does not stop the others being read.
+                    return (device, null);
+                }
+            }));
+
+        List<(DeviceViewModel Device, ControllerClock Clock)> read =
+            [.. asked.Where(a => a.Clock is not null).Select(a => (a.Device, a.Clock!.Value))];
 
         ControllerClock? trusted = read
             .Select(r => (ControllerClock?)r.Clock)
@@ -7902,6 +7965,44 @@ public sealed partial class MainViewModel : ViewModelBase
     /// <remarks>Internal so a test can read a timetable back the way startup does.</remarks>
     internal async Task LoadScheduleAsync()
     {
+        // One reading of each controller's configuration for the whole pass. The location, the
+        // timetable and what it comes back to after a power cut are three questions about the same
+        // file, and were three trips to each controller's flash, one controller after another.
+        _readers = new Dictionary<string, WledConfigClient>(StringComparer.OrdinalIgnoreCase);
+
+        try
+        {
+            await LoadScheduleFromReadersAsync();
+        }
+        finally
+        {
+            _readers = null;
+        }
+    }
+
+    /// <summary>The configuration clients shared by one pass of reading, or null outside one.</summary>
+    private Dictionary<string, WledConfigClient>? _readers;
+
+    /// <summary>A configuration client for reading, shared with the rest of the pass when there is one.</summary>
+    private WledConfigClient ReaderFor(DeviceViewModel device)
+    {
+        if (_readers is null)
+        {
+            return ConfigClientFor(device.Host);
+        }
+
+        if (!_readers.TryGetValue(device.Host, out WledConfigClient? client))
+        {
+            client = ConfigClientFor(device.Host);
+            client.RemembersWhatItRead = true;
+            _readers[device.Host] = client;
+        }
+
+        return client;
+    }
+
+    private async Task LoadScheduleFromReadersAsync()
+    {
         // The location belongs with this: it is the thing the sun timers on this screen run on, and
         // reading it at the same moment means the two cannot disagree about which controllers exist.
         await LoadLocationAsync();
@@ -7910,22 +8011,40 @@ public sealed partial class MainViewModel : ViewModelBase
         var said = new List<string>();
         var comingBack = new List<(DeviceViewModel Device, BootState State, string? Holds)>();
 
-        foreach (DeviceViewModel device in Devices)
+        // Every controller at once; what each said is then gone through in the controllers' order.
+        (DeviceViewModel Device, IReadOnlyList<ScheduledChange>? Entries, BootState? Boot)[] answers =
+            await Task.WhenAll(Devices.ToList().Select(async device =>
+            {
+                if (device.DeviceKey is null)
+                {
+                    return (device, (IReadOnlyList<ScheduledChange>?)null, (BootState?)null);
+                }
+
+                try
+                {
+                    WledConfigClient config = ReaderFor(device);
+                    IReadOnlyList<ScheduledChange> entries = await config.GetScheduleAsync();
+                    return (device, entries, await config.GetBootStateAsync());
+                }
+                catch (Exception ex) when (ex is WledException or HttpRequestException or TaskCanceledException)
+                {
+                    // A controller that will not show its timetable is not a reason to stop.
+                    return (device, null, null);
+                }
+            }));
+
+        foreach ((DeviceViewModel device, IReadOnlyList<ScheduledChange>? read, BootState? bootRead) in answers)
         {
-            if (device.DeviceKey is not { } key)
+            if (read is not { } entries)
             {
                 continue;
             }
 
-            try
             {
-                var config = new WledConfigClient(device.Host);
-                IReadOnlyList<ScheduledChange> entries = await config.GetScheduleAsync();
-
-                // Read here rather than in a pass of its own: it is the same question as the
-                // timetable - what does this controller do without us - and asking at the same
+                // Read in the same pass as the timetable rather than in one of its own: it is the
+                // same question - what does this controller do without us - and asking at the same
                 // moment means the two cannot disagree about which controllers exist.
-                if (await config.GetBootStateAsync() is { } boot)
+                if (bootRead is { } boot)
                 {
                     string? comesBackTo = NameOfSlot(device, boot.PresetId);
 
@@ -7957,10 +8076,6 @@ public sealed partial class MainViewModel : ViewModelBase
                 {
                     said.Add($"{device.DisplayName}: {sentence}");
                 }
-            }
-            catch (Exception ex) when (ex is WledException or HttpRequestException or TaskCanceledException)
-            {
-                // A controller that will not show its timetable is not a reason to stop.
             }
         }
 
@@ -8354,19 +8469,29 @@ public sealed partial class MainViewModel : ViewModelBase
             return slots;
         }
 
-        foreach (DeviceViewModel device in Devices)
+        // Every controller at once, each preset file read once and written once at most.
+        await OnEveryControllerAsync(async device =>
         {
             if (device.DeviceKey is not { } key)
             {
-                continue;
+                return false;
             }
+
+            await using PresetBook book = await PresetBook.OpenAsync(device.Host);
 
             foreach (bool on in wanted)
             {
-                ScenePublication written = await ScenePublisher.PublishAsync(
-                    key, device.Host, TimedSwitch.For(on));
+                ScenePublication written = await ScenePublisher.PublishAsync(key, book, TimedSwitch.For(on));
 
-                slots[(key, on)] = written.Slot;
+                lock (slots)
+                {
+                    slots[(key, on)] = written.Slot;
+                }
+            }
+
+            if (!await book.FlushAsync())
+            {
+                return false;
             }
 
             // Reading the timetable back names the slot, and naming it is how the row knows it is
@@ -8374,7 +8499,8 @@ public sealed partial class MainViewModel : ViewModelBase
             // in this list until it is read again, so without this the line reappears as two - one
             // per controller - pointing at a preset with the app's own name on it.
             await device.Device.RefreshPresetsAsync();
-        }
+            return true;
+        });
 
         return slots;
     }
@@ -8421,11 +8547,11 @@ public sealed partial class MainViewModel : ViewModelBase
             // controller's answer, not ours.
             Dictionary<(string Key, bool On), int> switches = await WriteSwitchPresetsAsync();
 
-            foreach (DeviceViewModel device in Devices)
+            taken = await OnEveryControllerAsync(async device =>
             {
                 if (device.DeviceKey is not { } key)
                 {
-                    continue;
+                    return false;
                 }
 
                 var entries = new List<ScheduledChange>();
@@ -8451,13 +8577,8 @@ public sealed partial class MainViewModel : ViewModelBase
                     }
                 }
 
-                var config = new WledConfigClient(device.Host);
-
-                if (await config.SetScheduleAsync(entries))
-                {
-                    taken++;
-                }
-            }
+                return await new WledConfigClient(device.Host).SetScheduleAsync(entries);
+            });
 
             ScheduleChanged = false;
             await LoadScheduleAsync();
@@ -8494,9 +8615,7 @@ public sealed partial class MainViewModel : ViewModelBase
             return (0, trouble);
         }
 
-        int taken = 0;
-
-        foreach (DeviceViewModel device in Devices)
+        int taken = await OnEveryControllerAsync(async device =>
         {
             int slot = BootState.NoPreset;
 
@@ -8508,7 +8627,7 @@ public sealed partial class MainViewModel : ViewModelBase
                 // controller does with its morning.
                 if (SlotOf(device, name) is not { } found)
                 {
-                    continue;
+                    return false;
                 }
 
                 slot = found;
@@ -8521,19 +8640,21 @@ public sealed partial class MainViewModel : ViewModelBase
                     Brightness: (int)Math.Round(BootBrightness),
                     PresetId: slot);
 
-                if (await new WledConfigClient(device.Host).SetBootStateAsync(state))
-                {
-                    taken++;
-                }
+                return await new WledConfigClient(device.Host).SetBootStateAsync(state);
             }
             catch (Exception ex) when (ex is WledException or HttpRequestException or TaskCanceledException)
             {
                 // Said rather than thrown. One controller refusing this is not a reason to abandon
                 // a save that has already written the layout, the scenes and the timetable - but it
                 // is absolutely a reason to say so, because nothing else will ever mention it.
-                trouble.Add($"{device.DisplayName} would not take what to come back to: {ex.Message}");
+                lock (trouble)
+                {
+                    trouble.Add($"{device.DisplayName} would not take what to come back to: {ex.Message}");
+                }
+
+                return false;
             }
-        }
+        });
 
         BootStateChanged = false;
 
