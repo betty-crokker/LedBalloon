@@ -101,8 +101,11 @@ public class ApaletteCanGoThereAndBackTests(UiThreadFixture ui)
 
         editor.MakeItLoopCommand.Execute(null);
 
-        Assert.Equal(16, editor.Stops.Count);
-        Assert.Equal(editor.Edited.Stops[0].Color, editor.Edited.Stops[^1].Color with { });
+        // Icicles' own colours, looped - not sixteen whites, which is what came of reading the
+        // gradient after the rows had been cleared. The first and last matched then too.
+        Assert.Equal(PaletteEditorViewModel.Looped(new WledPalette { Stops = Icicles }), editor.Edited.Stops);
+        Assert.Equal(new RgbColor(0, 38, 255), editor.Edited.Stops[0].Color);
+        Assert.Equal(White, editor.Edited.Stops[8].Color);
     });
 
     [Fact]

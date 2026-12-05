@@ -242,9 +242,13 @@ public sealed partial class PaletteEditorViewModel : ObservableObject
             return;
         }
 
+        // Worked out before the rows are cleared, not after. The gradient is read from the rows,
+        // and read from an empty list every one of the sixteen came out white.
+        IReadOnlyList<PaletteStop> looped = Looped(Edited);
+
         Stops.Clear();
 
-        foreach (PaletteStop stop in Looped(Edited))
+        foreach (PaletteStop stop in looped)
         {
             Stops.Add(Row(stop));
         }
