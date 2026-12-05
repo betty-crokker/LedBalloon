@@ -1050,7 +1050,7 @@
                               Command="{Binding Owner.CloseOutputEditorCommand}">
                         <TextBlock Text="&#x2190;  All controllers" />
                       </Button>
-                      <TextBlock Classes="panelTitle" Text="{Binding Header}"
+                      <TextBlock Classes="panelTitle" Text="{Binding Title}"
                                  TextTrimming="CharacterEllipsis" />
                       <TextBlock Classes="hint" Text="{Binding Summary}" />
                     </StackPanel>

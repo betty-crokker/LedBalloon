@@ -176,15 +176,32 @@ public sealed partial class OutputGroup(int Number, string Pins) : ObservableObj
 
     public ObservableCollection<SegmentRow> Runs { get; } = [];
 
+    /// <summary>What the controller is called, for the title of the panel that edits this output.</summary>
+    public string ControllerName { get; init; } = string.Empty;
+
     public string Header => Pins.Length == 0
         ? $"Output {Number}"
         : $"Output {Number}  ·  GPIO {Pins}";
 
+    /// <summary>
+    /// The header with the controller in front, for the editing panel. The card inside the
+    /// controller's own box does not need it; the panel replaces that box, and "Output 2 · GPIO 2"
+    /// alone did not say which of three controllers' output 2 was open.
+    /// </summary>
+    public string Title => ControllerName.Length == 0 ? Header : $"{ControllerName}  ·  {Header}";
+
     /// <summary>How long this output is, which is the runs plugged into it added up.</summary>
     public int Length => Runs.Sum(r => r.Segment.Count);
 
+    /// <summary>
+    /// What is on it - and, when nothing is but the controller is still set up to drive LEDs there,
+    /// that too. North Lower's GPIO 2 said "nothing on it" while the controller drove 30 LEDs into
+    /// it, which is where the 37 it reports came from with nothing on screen to account for it.
+    /// </summary>
     public string Summary => Runs.Count == 0
-        ? "nothing on it"
+        ? Bus is { Length: > 0 } configured
+            ? $"nothing on it (the controller is set up for {configured.Length} LEDs here)"
+            : "nothing on it"
         : $"{Length} LEDs";
 
     public void RunsChanged()

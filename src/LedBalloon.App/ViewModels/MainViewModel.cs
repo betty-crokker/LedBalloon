@@ -7039,6 +7039,7 @@ public sealed partial class MainViewModel : ViewModelBase
                 var group = new OutputGroup(number, pins)
                 {
                     ControllerKey = controller.Key,
+                    ControllerName = controller.Name,
                     Owner = this,
                     Bus = number - 1 < controller.Wiring.Count ? controller.Wiring[number - 1] : null,
                 };
