@@ -128,7 +128,9 @@
 
         <ScrollViewer Grid.Column="2" HorizontalScrollBarVisibility="Disabled"
                       IsVisible="{Binding HasChosen}">
-          <StackPanel Spacing="6">
+          <!-- Room on the right for the scrollbar, which otherwise lies over the remove buttons and
+               the ends of the two buttons below them as soon as there are enough colours to scroll. -->
+          <StackPanel Spacing="6" Margin="0,0,18,0">
 
             <!-- The reach, before anything is changed rather than after. A palette is a file several
                  scenes may quietly be built on, with no name and no list to say so. -->

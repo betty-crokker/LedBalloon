@@ -237,44 +237,69 @@ public sealed partial class PaletteEditorViewModel : ObservableObject
     [RelayCommand]
     private void MakeItLoop()
     {
-        PaletteStop[] stops = [.. Stops.Select(s => s.Stop).OrderBy(s => s.Position)];
-
-        // Every stop twice except the middle one, which the two halves share.
-        if ((stops.Length * 2) - 1 > CustomPaletteFile.MaxStops)
-        {
-            Status = $"There and back needs twice the colors less one, and a palette holds " +
-                     $"{CustomPaletteFile.MaxStops}. Take it down to {(CustomPaletteFile.MaxStops + 1) / 2} colors first.";
-            return;
-        }
-
-        if (stops.Length < 2)
+        if (Stops.Count < 2)
         {
             return;
         }
-
-        // The way there, squeezed into 0 to 128.
-        PaletteStop[] there =
-        [
-            .. stops.Select(s => s with { Position = (byte)Math.Round(s.Position * 128d / 255d) }),
-        ];
-
-        // And back, mirrored about the middle, leaving out the last stop of the way there - it is
-        // the turning point, and both halves already meet at it.
-        PaletteStop[] back =
-        [
-            .. there.Take(there.Length - 1).Reverse().Select(s => s with { Position = (byte)(255 - s.Position) }),
-        ];
 
         Stops.Clear();
 
-        foreach (PaletteStop stop in there.Concat(back))
+        foreach (PaletteStop stop in Looped(Edited))
         {
             Stops.Add(Row(stop));
         }
 
         Redraw();
-        Status = "It goes there and back now. Save to keep it.";
+        Status = "It goes there and back now, at an even pace both ways. Save to keep it.";
     }
+
+    /// <summary>
+    /// A gradient as sixteen stops, one for each of the steps the controller keeps, going there and
+    /// back.
+    /// <para>
+    /// Sixteen because of how WLED reads a palette file. It keeps sixteen colours, one every
+    /// sixteenth of the way, and a file with fewer stops than that is squeezed into them by pushing
+    /// each run of colour along to make room for the one before - which is lopsided. The first
+    /// version of this button mirrored Icicles into nine stops, and North turned that into a climb to
+    /// white over three steps and a drop from it in one: Colorloop took a second one way and six the
+    /// other. With sixteen stops at 0, 16, 32 ... 224 and 255 there is no squeezing at all, and each
+    /// stop is exactly one of the controller's colours.
+    /// </para>
+    /// <para>
+    /// The turn is at the eighth step, so the way there and the way back are eight steps each,
+    /// counting the step from the last colour round to the first that the effects take. A palette
+    /// that already ends where it starts is only spread over the sixteen steps, not mirrored again.
+    /// </para>
+    /// </summary>
+    internal static IReadOnlyList<PaletteStop> Looped(WledPalette gradient)
+    {
+        ArgumentNullException.ThrowIfNull(gradient);
+
+        IReadOnlyList<PaletteStop> stops = gradient.Stops;
+        bool alreadyLoops = stops.Count >= 2 && SameColor(stops[0].Color, stops[^1].Color);
+
+        RgbColor At(double t) => gradient.ColorAt(t, RgbColor.White, RgbColor.Black, RgbColor.Black);
+
+        var looped = new List<PaletteStop>(Steps);
+
+        for (int step = 0; step < Steps; step++)
+        {
+            // There for the first half, back for the second; or just round, for one that loops already.
+            double t = alreadyLoops
+                ? step / (double)Steps
+                : step <= Steps / 2 ? step / (Steps / 2d) : (Steps - step) / (Steps / 2d);
+
+            byte position = step == Steps - 1 ? (byte)255 : (byte)(step * 16);
+            looped.Add(new PaletteStop(position, At(t)));
+        }
+
+        return looped;
+    }
+
+    /// <summary>How many colours the controller keeps for a palette.</summary>
+    private const int Steps = 16;
+
+    private static bool SameColor(RgbColor a, RgbColor b) => a.R == b.R && a.G == b.G && a.B == b.B;
 
     /// <summary>The colour the gradient already shows there, so adding a stop changes nothing by itself.</summary>
     private RgbColor Sample(double at) =>
