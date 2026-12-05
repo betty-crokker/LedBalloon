@@ -124,12 +124,12 @@
               <Border Width="140" Height="34" CornerRadius="3" ClipToBounds="True"
                       VerticalAlignment="Center"
                       BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1">
-                <Image Source="{Binding SegmentEffectChoice.Preview}" Stretch="Fill"
+                <Image Source="{Binding SegmentEffectPreview}" Stretch="Fill"
                        RenderOptions.BitmapInterpolationMode="None" />
               </Border>
               <TextBlock Margin="10,0,0,0" VerticalAlignment="Center"
                          TextTrimming="CharacterEllipsis"
-                         Text="{Binding SegmentEffectChoice.Name}" />
+                         Text="{Binding SegmentEffectName}" />
             </DockPanel>
           </Button>
 
@@ -189,11 +189,11 @@
                          VerticalAlignment="Center" Opacity="0.7"
                          FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
               <Border Width="140" Height="34" CornerRadius="3" VerticalAlignment="Center"
-                      Background="{Binding SegmentPaletteChoice.Gradient}"
+                      Background="{Binding SegmentPaletteGradient}"
                       BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1" />
               <TextBlock Margin="10,0,0,0" VerticalAlignment="Center"
                          TextTrimming="CharacterEllipsis"
-                         Text="{Binding SegmentPaletteChoice.Name}" />
+                         Text="{Binding SegmentPaletteName}" />
             </DockPanel>
           </Button>
 

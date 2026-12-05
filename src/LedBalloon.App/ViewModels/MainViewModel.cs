@@ -323,8 +323,27 @@ public sealed partial class MainViewModel : ViewModelBase
     [ObservableProperty] private string _controllerNameEdit = string.Empty;
     [ObservableProperty] private int _activeTab = HouseTab;
     [ObservableProperty] private bool _masterOn;
-    [ObservableProperty] private PickerOption? _segmentEffectChoice;
-    [ObservableProperty] private PaletteOption? _segmentPaletteChoice;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SegmentEffectPreview))]
+    [NotifyPropertyChangedFor(nameof(SegmentEffectName))]
+    private PickerOption? _segmentEffectChoice;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SegmentPaletteGradient))]
+    [NotifyPropertyChangedFor(nameof(SegmentPaletteName))]
+    private PaletteOption? _segmentPaletteChoice;
+
+    // What the segment editor's two picker buttons show, one step from the view model rather than
+    // two. The choices are cleared for a moment every time the lists are refilled, and a binding
+    // reaching through one - SegmentEffectChoice.Name - logged "Value is null" four times over on
+    // each refill. These are simply empty while there is nothing chosen.
+    public IImage? SegmentEffectPreview => SegmentEffectChoice?.Preview;
+
+    public string SegmentEffectName => SegmentEffectChoice?.Name ?? string.Empty;
+
+    public IBrush? SegmentPaletteGradient => SegmentPaletteChoice?.Gradient;
+
+    public string SegmentPaletteName => SegmentPaletteChoice?.Name ?? string.Empty;
     [ObservableProperty] private DeviceViewModel? _segmentController;
     [ObservableProperty] private FixtureChoice? _fixtureChoice;
 
