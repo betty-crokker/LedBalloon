@@ -35,7 +35,8 @@ public partial class PaletteEditorDialog : Window
         Window owner,
         LedBalloonProject project,
         IReadOnlyList<PaletteStarter>? builtIns = null,
-        Func<HousePalette, IReadOnlyList<LedBalloon.Core.PaletteStop>?, Task>? saved = null)
+        Func<HousePalette, IReadOnlyList<LedBalloon.Core.PaletteStop>?, Task>? saved = null,
+        int? openOn = null)
     {
         ArgumentNullException.ThrowIfNull(project);
 
@@ -45,7 +46,10 @@ public partial class PaletteEditorDialog : Window
             project,
             slot => ColorPickerDialog.ShowAsync(dialog, Slot(slot)),
             builtIns,
-            saved);
+            saved)
+        {
+            OpenOn = openOn,
+        };
 
         dialog.DataContext = model;
 

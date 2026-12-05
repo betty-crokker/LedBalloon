@@ -46,7 +46,11 @@ public partial class SegmentEditorDialog : Window
         viewModel.ShowColorPicker = slot => ColorPickerDialog.ShowAsync(dialog, slot);
         viewModel.ShowPaletteEditor = device =>
             PaletteEditorDialog.ShowAsync(
-                dialog, viewModel.Project, viewModel.BuiltInPalettesFor(device), viewModel.PaletteSavedAsync);
+                dialog,
+                viewModel.Project,
+                viewModel.BuiltInPalettesFor(device),
+                viewModel.PaletteSavedAsync,
+                openOn: viewModel.SegmentPaletteChoice?.Id);
 
         try
         {

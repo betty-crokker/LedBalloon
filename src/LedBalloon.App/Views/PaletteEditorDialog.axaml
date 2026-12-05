@@ -186,6 +186,12 @@
             <Button Classes="block" Content="Add a color" Command="{Binding AddStopCommand}"
                     AutomationProperties.AutomationId="StopAdd" />
 
+            <!-- For Colorloop and the other effects that walk through a palette and start again:
+                 a palette that ends where it starts has no jump at the turn. -->
+            <Button Classes="block" Content="Make it loop (there and back)" Command="{Binding MakeItLoopCommand}"
+                    ToolTip.Tip="Squeezes these colors into the first half and mirrors them into the second, so the palette ends where it starts. Effects like Colorloop then loop smoothly instead of jumping back to the first color."
+                    AutomationProperties.AutomationId="PaletteMakeItLoop" />
+
             <TextBlock Classes="hint" FontStyle="Italic" Margin="0,4,0,0"
                        Text="The controller spreads whatever is here into sixteen steps, so two colors very close together come out as one." />
           </StackPanel>

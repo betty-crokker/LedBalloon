@@ -54,6 +54,9 @@ public sealed partial class PaletteEditorViewModel : ObservableObject
         BuiltIns = builtIns ?? [];
     }
 
+    /// <summary>The house number of the palette to open on, or null for the first.</summary>
+    public int? OpenOn { get; init; }
+
     /// <summary>The built-in gradients, any of which a new palette can start from.</summary>
     public IReadOnlyList<PaletteStarter> BuiltIns { get; }
 
@@ -106,7 +109,8 @@ public sealed partial class PaletteEditorViewModel : ObservableObject
             Palettes.Add(new PaletteChoice(palette.Id, palette.Name, palette.Gradient));
         }
 
-        Chosen = Palettes.FirstOrDefault();
+        // On the palette the pencil was pressed beside, not on the first one in the list.
+        Chosen = Palettes.FirstOrDefault(p => p.Id == OpenOn) ?? Palettes.FirstOrDefault();
         Status = Palettes.Count == 0 ? "The house has no palettes of its own yet." : string.Empty;
 
         return Task.CompletedTask;
@@ -218,6 +222,58 @@ public sealed partial class PaletteEditorViewModel : ObservableObject
 
         Stops.Insert(after + 1, Row(new PaletteStop((byte)at, Sample(at / 255d))));
         Redraw();
+    }
+
+    /// <summary>
+    /// Squeezes the gradient into the first half and mirrors it into the second, so it ends where
+    /// it starts.
+    /// <para>
+    /// For the effects that walk through a palette and start again - Colorloop above all. WLED
+    /// blends from the last colour back to the first over the final sixteenth of the walk, so a
+    /// palette that ends somewhere else jumps there: Icicles went white, then blue again in an
+    /// instant. Blue to white and back to blue has no edge to jump across.
+    /// </para>
+    /// </summary>
+    [RelayCommand]
+    private void MakeItLoop()
+    {
+        PaletteStop[] stops = [.. Stops.Select(s => s.Stop).OrderBy(s => s.Position)];
+
+        // Every stop twice except the middle one, which the two halves share.
+        if ((stops.Length * 2) - 1 > CustomPaletteFile.MaxStops)
+        {
+            Status = $"There and back needs twice the colors less one, and a palette holds " +
+                     $"{CustomPaletteFile.MaxStops}. Take it down to {(CustomPaletteFile.MaxStops + 1) / 2} colors first.";
+            return;
+        }
+
+        if (stops.Length < 2)
+        {
+            return;
+        }
+
+        // The way there, squeezed into 0 to 128.
+        PaletteStop[] there =
+        [
+            .. stops.Select(s => s with { Position = (byte)Math.Round(s.Position * 128d / 255d) }),
+        ];
+
+        // And back, mirrored about the middle, leaving out the last stop of the way there - it is
+        // the turning point, and both halves already meet at it.
+        PaletteStop[] back =
+        [
+            .. there.Take(there.Length - 1).Reverse().Select(s => s with { Position = (byte)(255 - s.Position) }),
+        ];
+
+        Stops.Clear();
+
+        foreach (PaletteStop stop in there.Concat(back))
+        {
+            Stops.Add(Row(stop));
+        }
+
+        Redraw();
+        Status = "It goes there and back now. Save to keep it.";
     }
 
     /// <summary>The colour the gradient already shows there, so adding a stop changes nothing by itself.</summary>

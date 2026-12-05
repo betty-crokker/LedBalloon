@@ -4843,9 +4843,17 @@ public sealed partial class MainViewModel : ViewModelBase
     public bool HasSound(string? controllerKey) =>
         Project.FindController(controllerKey)?.HasSound ?? false;
 
-    /// <summary>True when the open palette is one somebody here made, so it can be edited.</summary>
+    /// <summary>
+    /// True when the open palette is one somebody here made, so it can be edited: one of the
+    /// house's, or a controller's own that has not been taken into the house yet.
+    /// </summary>
+    /// <remarks>
+    /// The house's palettes have to be named here as well. They are numbered from 1000 up, and when
+    /// this asked only about WLED's own custom numbers - 246 to 255 - the pencil vanished from every
+    /// one of them, Icicles included, the moment palettes became the house's.
+    /// </remarks>
     public bool SegmentPaletteIsCustom =>
-        ChosenPalette is { } id && CustomPaletteCopier.IsCustom(id);
+        ChosenPalette is { } id && (HousePalettes.IsHouse(id) || CustomPaletteCopier.IsCustom(id));
 
     /// <summary>
     /// Every effect this controller reports, each with a stamp of what it would do on this segment.
