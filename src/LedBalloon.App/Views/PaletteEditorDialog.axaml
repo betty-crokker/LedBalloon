@@ -151,10 +151,12 @@
             <ItemsControl ItemsSource="{Binding Stops}" Margin="0,8,0,0">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="vm:PaletteStopRow">
-                  <Grid ColumnDefinitions="Auto,8,*,8,Auto,6,Auto" Margin="0,0,0,6">
-                    <Button Grid.Column="0" Padding="4" Command="{Binding PickCommand}"
+                  <!-- Kept tight: "Make it loop" writes sixteen of these, and at the old spacing only
+                       seven fitted, so most of a palette was always below the fold. -->
+                  <Grid ColumnDefinitions="Auto,8,*,8,Auto,6,Auto" Margin="0,0,0,1">
+                    <Button Grid.Column="0" Padding="2" MinHeight="0" Command="{Binding PickCommand}"
                             AutomationProperties.AutomationId="StopColor">
-                      <Border Width="26" Height="22" CornerRadius="3" Background="{Binding Brush}"
+                      <Border Width="26" Height="16" CornerRadius="3" Background="{Binding Brush}"
                               BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1" />
                     </Button>
 
@@ -168,6 +170,7 @@
                          a stop held at its neighbour left its thumb out where the pointer had
                          dragged it, with the percentage beside it reading something else. -->
                     <Slider Grid.Column="2" Minimum="0" Maximum="255" VerticalAlignment="Center"
+                            MinHeight="0" Height="24"
                             AutomationProperties.AutomationId="StopPosition"
                             ValueChanged="OnStopMoved"
                             Value="{Binding Position, Mode=OneWay}" />
@@ -175,7 +178,8 @@
                     <TextBlock Grid.Column="4" Classes="hint" Width="36" TextAlignment="Right"
                                VerticalAlignment="Center" Text="{Binding Percent}" />
 
-                    <Button Grid.Column="6" Padding="7,3" Command="{Binding RemoveCommand}"
+                    <Button Grid.Column="6" Padding="6,1" MinHeight="0" VerticalAlignment="Center"
+                            Command="{Binding RemoveCommand}"
                             ToolTip.Tip="Remove this color"
                             AutomationProperties.AutomationId="StopRemove">
                       <TextBlock Text="&#x2715;" FontSize="12" />
