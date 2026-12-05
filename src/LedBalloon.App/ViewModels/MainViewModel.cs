@@ -6340,7 +6340,15 @@ public sealed partial class MainViewModel : ViewModelBase
                 continue;
             }
 
-            int ledCount = device.Capabilities?.LedCount ?? 0;
+            // Measured against where the house's runs on this controller end, not against every LED
+            // the controller is set up to drive. North Lower's second output is configured for 30
+            // LEDs that were never plugged in, and counting those had every preset there "leaving 30
+            // LEDs dark" - LEDs that do not exist. The controller's own count is the fallback for
+            // one with no runs described yet.
+            IReadOnlyList<Segment> runs = Project.SegmentsOn(key);
+            int ledCount = runs.Count > 0
+                ? runs.Max(run => run.StopExclusive)
+                : device.Capabilities?.LedCount ?? 0;
 
             foreach (PresetGap gap in PresetAudit.FindGaps(device.Device.Presets, ledCount))
             {
