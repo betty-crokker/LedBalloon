@@ -440,6 +440,7 @@ public sealed partial class MainViewModel : ViewModelBase
         SaveProjectCommand.NotifyCanExecuteChanged();
         WriteEverythingAgainCommand.NotifyCanExecuteChanged();
         FixClocksCommand.NotifyCanExecuteChanged();
+        TidyOutputsCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnHasUnsavedChangesChanged(bool value)
@@ -455,6 +456,10 @@ public sealed partial class MainViewModel : ViewModelBase
         }
 
         RefreshUnsavedSummary();
+
+        // Checked only while nothing is unsaved, so the moment that becomes true is a moment to
+        // look - and the moment it stops being true, the warning about an edit in progress goes.
+        RefreshOutputTrouble();
     }
 
     /// <summary>The project as it was last loaded or saved, which the unsaved list is measured from.</summary>
@@ -7067,6 +7072,7 @@ public sealed partial class MainViewModel : ViewModelBase
         }
 
         RefreshLayoutWarnings();
+        RefreshOutputTrouble();
 
         // The editor must not be editing a run from a controller the list is not showing. That
         // happens on startup, where coverage settles on whichever box answered first while the
@@ -7185,6 +7191,122 @@ public sealed partial class MainViewModel : ViewModelBase
         }
 
         OnPropertyChanged(nameof(HasLayoutWarnings));
+    }
+
+    // ---- Outputs that disagree with the segments ----------------------------------------------
+
+    /// <summary>The controllers whose outputs disagree with their segments, and the lengths to write.</summary>
+    private readonly List<(DeviceViewModel Device, int[] Lengths)> _outputsToTidy = [];
+
+    /// <summary>
+    /// Every controller whose outputs are not what its segments say, and how, one to a line. Empty
+    /// when they all agree.
+    /// <para>
+    /// The segments are the master copy, so a controller set up otherwise is the one that is wrong
+    /// - North Lower drove 30 LEDs on a GPIO 2 nothing was ever plugged into, and reported 37. Said
+    /// in the status bar with a "Fix it", the same way a controller keeping the wrong time is.
+    /// </para>
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasOutputTrouble))]
+    [NotifyPropertyChangedFor(nameof(OutputTroubleTitle))]
+    private string _outputTrouble = string.Empty;
+
+    public bool HasOutputTrouble => OutputTrouble.Length > 0;
+
+    /// <summary>The chip's own words: which controller, so it is not one more vague warning.</summary>
+    public string OutputTroubleTitle => _outputsToTidy.Count switch
+    {
+        0 => string.Empty,
+        1 => $"{_outputsToTidy[0].Device.DisplayName}: outputs to tidy",
+        int n => $"{n} controllers: outputs to tidy",
+    };
+
+    /// <summary>Works out which controllers' outputs disagree with their segments.</summary>
+    private void RefreshOutputTrouble()
+    {
+        _outputsToTidy.Clear();
+        var said = new List<string>();
+
+        // Not while there is something unsaved. A segment whose length has just been changed
+        // disagrees with its output until the save that writes the new length, and saying so in
+        // between would be a warning about an edit in progress.
+        foreach (DeviceViewModel device in HasUnsavedChanges ? [] : Devices)
+        {
+            if (device.DeviceKey is not { } key || device.Outputs.Count == 0)
+            {
+                continue;
+            }
+
+            int[] lengths = LengthsFor(key, device.Outputs.Count);
+            IReadOnlyList<string> differences = LedOutputWriter.Differences([.. device.Outputs], lengths);
+
+            if (differences.Count > 0)
+            {
+                _outputsToTidy.Add((device, lengths));
+                said.Add($"{device.DisplayName}: {string.Join("; ", differences)}.");
+            }
+        }
+
+        OutputTrouble = string.Join(Environment.NewLine, said);
+        OnPropertyChanged(nameof(OutputTroubleTitle));
+        TidyOutputsCommand.NotifyCanExecuteChanged();
+    }
+
+    /// <summary>What the segments add up to on each of a controller's outputs, 0 where there are none.</summary>
+    private int[] LengthsFor(string key, int outputs)
+    {
+        IReadOnlyList<(int Number, int Length)> wanted = Project.OutputLengths(key);
+        var lengths = new int[Math.Max(outputs, wanted.Count == 0 ? 0 : wanted.Max(o => o.Number))];
+
+        foreach ((int number, int length) in wanted)
+        {
+            lengths[number - 1] = length;
+        }
+
+        return lengths;
+    }
+
+    private bool CanTidyOutputs => _outputsToTidy.Count > 0 && !IsBusy;
+
+    /// <summary>
+    /// Makes each of those controllers' outputs what its segments say: the lengths written, and the
+    /// empty outputs at the end taken away. One configuration write per controller, which puts back
+    /// what the lights were showing afterwards.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanTidyOutputs))]
+    private async Task TidyOutputsAsync()
+    {
+        IsBusy = true;
+        var tidied = new List<string>();
+
+        try
+        {
+            foreach ((DeviceViewModel device, int[] lengths) in _outputsToTidy.ToArray())
+            {
+                if (await ConfigClientFor(device.Host).TidyLedOutputsAsync(lengths))
+                {
+                    tidied.Add(device.DisplayName);
+                }
+
+                // The controller rebuilt its outputs on the write, so ours are stale.
+                await device.RefreshOutputsAsync();
+            }
+
+            Status = tidied.Count > 0
+                ? $"{string.Join(" and ", tidied)}: outputs now match the segments."
+                : "The outputs already matched the segments.";
+        }
+        catch (Exception ex) when (ex is WledException or HttpRequestException or TaskCanceledException)
+        {
+            Status = $"Could not tidy the outputs: {ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+
+        RebuildSegmentRows();
     }
 
     /// <summary>

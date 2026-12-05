@@ -115,6 +115,27 @@
             </Flyout>
           </Button.Flyout>
         </Button>
+        <!-- A controller whose outputs are not what its segments say. The segments are the master
+             copy, so this is the controller being out of date, and one click puts it right. -->
+        <Button DockPanel.Dock="Right" Margin="12,0,0,0" Padding="7,1" CornerRadius="3"
+                MinHeight="0" BorderThickness="0" Cursor="Hand"
+                Background="#C9821B" Foreground="White"
+                IsVisible="{Binding HasOutputTrouble}"
+                ToolTip.Tip="{Binding OutputTrouble}"
+                AutomationProperties.AutomationId="OutputTrouble">
+          <TextBlock Text="{Binding OutputTroubleTitle}" FontSize="12" Foreground="White" />
+          <Button.Flyout>
+            <Flyout Placement="TopEdgeAlignedRight">
+              <StackPanel Spacing="8" MaxWidth="520">
+                <TextBlock Text="Outputs that don't match the segments" FontWeight="SemiBold" />
+                <TextBlock Text="{Binding OutputTrouble}" TextWrapping="Wrap" />
+                <TextBlock Classes="hint" TextWrapping="Wrap"
+                           Text="Fix it sets each output to what its segments add up to, and removes empty outputs at the end of the list. An empty output between two in use is left alone, because removing it would move the segments after it. The lights are put back as they were afterwards." />
+                <Button Content="Fix it" Command="{Binding TidyOutputsCommand}" HorizontalAlignment="Left" />
+              </StackPanel>
+            </Flyout>
+          </Button.Flyout>
+        </Button>
         <!-- A button rather than a label, so it can say what it is about: hovering shows the list,
              clicking keeps it open. Worked out again as the pointer arrives, so it is never the list
              from the last time somebody looked. Styled to look like the label it replaced. -->
@@ -821,10 +842,14 @@
                                       <TextBlock Text="&#x270E;" />
                                     </Button>
 
-                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <!-- Header above summary rather than beside it, and the summary
+                                         allowed to wrap: side by side in a horizontal panel nothing
+                                         bounded it, and a long one ran on under the buttons. -->
+                                    <StackPanel Spacing="0" VerticalAlignment="Center">
                                       <TextBlock Text="{Binding Header}" FontSize="11" FontWeight="SemiBold"
                                                  Opacity="0.75" />
-                                      <TextBlock Text="{Binding Summary}" Classes="hint" FontSize="11" />
+                                      <TextBlock Text="{Binding Summary}" Classes="hint" FontSize="11"
+                                                 TextWrapping="Wrap" />
                                     </StackPanel>
                                   </DockPanel>
 

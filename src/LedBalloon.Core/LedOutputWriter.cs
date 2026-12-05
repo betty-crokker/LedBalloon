@@ -156,6 +156,99 @@ public static class LedOutputWriter
         return changed;
     }
 
+    /// <summary>
+    /// Makes the controller's outputs exactly what the segments say: each one as long as the
+    /// segments on it, and the outputs at the end that have no segments taken away.
+    /// <para>
+    /// The segments are the master copy. <see cref="Apply"/> leaves an output the layout says
+    /// nothing about at whatever length it had, which is right while a save is in progress and
+    /// wrong as the last word: North Lower's GPIO 2 was set up for 30 LEDs that were never
+    /// plugged in, so the controller drove them and reported 37 against the 7 really there.
+    /// </para>
+    /// <para>
+    /// Only from the end. Outputs are numbered by their place in the controller's list and the
+    /// segments are filed by that number, so taking one out of the middle would move every
+    /// segment after it onto the wrong output. An empty one in the middle is left as it is.
+    /// </para>
+    /// </summary>
+    /// <param name="lengths">The segments' total per output, in the controller's order; 0 for none.</param>
+    /// <returns>True when something changed.</returns>
+    public static bool Tidy(JsonObject configuration, IReadOnlyList<int> lengths)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(lengths);
+
+        if (configuration["hw"]?["led"] is not JsonObject led ||
+            led["ins"] is not JsonArray outputs ||
+            outputs.Count == 0 ||
+            !lengths.Any(length => length > 0))
+        {
+            return false;
+        }
+
+        bool changed = false;
+
+        // Never the last output standing: a controller with no output at all is a different job.
+        while (outputs.Count > 1 && Wanted(lengths, outputs.Count - 1) <= 0)
+        {
+            outputs.RemoveAt(outputs.Count - 1);
+            changed = true;
+        }
+
+        return Apply(configuration, lengths) | changed;
+    }
+
+    private static int Wanted(IReadOnlyList<int> lengths, int index) =>
+        index < lengths.Count ? lengths[index] : 0;
+
+    /// <summary>
+    /// What <see cref="Tidy"/> would change, one sentence per output, or nothing when the controller
+    /// already agrees with the segments.
+    /// </summary>
+    /// <param name="buses">The controller's outputs as it reports them.</param>
+    /// <param name="lengths">The segments' total per output, in the controller's order; 0 for none.</param>
+    public static IReadOnlyList<string> Differences(IReadOnlyList<LedBus> buses, IReadOnlyList<int> lengths)
+    {
+        ArgumentNullException.ThrowIfNull(buses);
+        ArgumentNullException.ThrowIfNull(lengths);
+
+        var said = new List<string>();
+
+        if (!lengths.Any(length => length > 0))
+        {
+            return said;
+        }
+
+        // Which outputs would go: the empty ones at the end, never the last one left.
+        int kept = buses.Count;
+        while (kept > 1 && Wanted(lengths, kept - 1) <= 0)
+        {
+            kept--;
+        }
+
+        for (int i = 0; i < buses.Count; i++)
+        {
+            LedBus bus = buses[i];
+            string name = bus.Pins.Length > 0
+                ? $"output {i + 1} (GPIO {string.Join(", ", bus.Pins)})"
+                : $"output {i + 1}";
+            int wanted = Wanted(lengths, i);
+
+            if (i >= kept)
+            {
+                said.Add(bus.Length > 0
+                    ? $"{name} is set up for {bus.Length} LEDs with no segments on it"
+                    : $"{name} has no segments on it");
+            }
+            else if (wanted > 0 && bus.Length != wanted)
+            {
+                said.Add($"{name} is set up for {bus.Length} LEDs, but its segments add up to {wanted}");
+            }
+        }
+
+        return said;
+    }
+
     private static int Read(JsonObject holder, string key) =>
         holder[key] is { } value && value.GetValueKind() is System.Text.Json.JsonValueKind.Number
             ? value.GetValue<int>()

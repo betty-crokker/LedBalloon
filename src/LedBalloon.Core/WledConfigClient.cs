@@ -841,6 +841,31 @@ public sealed class WledConfigClient
     }
 
     /// <summary>
+    /// Makes the controller's outputs exactly what the segments say, taking away the empty ones at
+    /// the end. See <see cref="LedOutputWriter.Tidy"/>.
+    /// </summary>
+    /// <returns>True when the controller was actually written to.</returns>
+    public async Task<bool> TidyLedOutputsAsync(
+        IReadOnlyList<int> lengths,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(lengths);
+
+        JsonObject configuration = await ReadConfigurationAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (!LedOutputWriter.Tidy(configuration, lengths))
+        {
+            return false;
+        }
+
+        await PostConfigurationAsync(configuration, "the LED outputs", cancellationToken)
+            .ConfigureAwait(false);
+
+        return true;
+    }
+
+    /// <summary>
     /// Changes one LED output's electrical settings - colour order, current budget, reversal,
     /// skipped LEDs, off-refresh - and nothing else about the controller.
     /// </summary>
