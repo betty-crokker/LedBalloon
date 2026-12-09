@@ -351,12 +351,14 @@ public sealed class WledConfigClient
         // happen: shortening the list left a duplicate behind, and shortening it again left three.
         for (int slot = 0; slot < ClockSlots; slot++)
         {
-            entries.Add(slot < clock.Count ? Write(clock[slot]) : Empty());
+            entries.Add((JsonNode)(slot < clock.Count ? Write(clock[slot]) : Empty()));
         }
 
-        // Then the two sun slots, in the order that records which is which.
-        entries.Add(WriteSun(schedule, SunTrigger.Sunrise));
-        entries.Add(WriteSun(schedule, SunTrigger.Sunset));
+        // Then the two sun slots, in the order that records which is which. Each add here passes a
+        // JsonNode rather than a JsonObject: given a JsonObject, the compiler picks the generic
+        // Add<T>, which the trim analyser cannot see through and warns about on every publish.
+        entries.Add((JsonNode)WriteSun(schedule, SunTrigger.Sunrise));
+        entries.Add((JsonNode)WriteSun(schedule, SunTrigger.Sunset));
 
         // Compared the way the controller stores it, not the way it is written. WLED drops the empty
         // clock slots and keeps no dates on the sun ones, so the ten entries written here come back
@@ -427,7 +429,7 @@ public sealed class WledConfigClient
                 };
             }
 
-            kept.Add(canonical);
+            kept.Add((JsonNode)canonical);
         }
 
         return kept;

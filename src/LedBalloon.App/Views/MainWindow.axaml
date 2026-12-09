@@ -704,7 +704,7 @@
                   <TextBlock Classes="hint" TextWrapping="Wrap"
                              Text="Only the sunrise and sunset timers use this. Right-click your house in Google Maps and it copies the numbers; paste them here. A map link works too." />
                   <TextBox Text="{Binding LocationPasted}"
-                           Watermark="22.694768, 114.283689"
+                           PlaceholderText="22.694768, 114.283689"
                            AutomationProperties.AutomationId="HouseLocation" />
                   <StackPanel Orientation="Horizontal" Spacing="6">
                     <ComboBox ItemsSource="{Binding TimeZones}" SelectedItem="{Binding TimeZone}"

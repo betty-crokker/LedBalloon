@@ -4,7 +4,7 @@
         Width="420" SizeToContent="Height"
         CanResize="False"
         ShowInTaskbar="False"
-        SystemDecorations="BorderOnly"
+        WindowDecorations="BorderOnly"
         WindowStartupLocation="CenterOwner">
 
   <Border Padding="22">
