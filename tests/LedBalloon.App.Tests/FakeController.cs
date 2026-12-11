@@ -199,8 +199,12 @@ internal sealed class FakeController : IDisposable
         Start(effects, fxdata, usermods, Key);
 
     /// <summary>A controller with an identity of its own, for a house that has two of them.</summary>
+    /// <param name="on">
+    /// Whether it reports itself lit. Off by default, which is what every test before this flag
+    /// saw; on for a test that needs the house to be showing a scene, since a dark house is not.
+    /// </param>
     public static FakeController Start(
-        string[] effects, string[]? fxdata, string? usermods, string key)
+        string[] effects, string[]? fxdata, string? usermods, string key, bool on = false)
     {
         // A port the operating system picks, so tests can run beside each other and beside anything
         // else already listening.
@@ -215,7 +219,7 @@ internal sealed class FakeController : IDisposable
         string document =
             $$"""
             {
-              "state": { "on": false, "bri": 128, "seg": [ { "id": 0, "start": 0, "stop": 10, "len": 10, "on": true, "bri": 255, "fx": 0, "sx": 128, "ix": 128, "pal": 0, "col": [[255,160,0],[0,0,0],[0,0,0]] } ] },
+              "state": { "on": {{(on ? "true" : "false")}}, "bri": 128, "seg": [ { "id": 0, "start": 0, "stop": 10, "len": 10, "on": true, "bri": 255, "fx": 0, "sx": 128, "ix": 128, "pal": 0, "col": [[255,160,0],[0,0,0],[0,0,0]] } ] },
               "info": { "name": "Fake", "ver": "0.15.3", "mac": "{{key}}", "leds": { "count": 10, "fps": 0 }{{Heard(usermods)}} },
               "effects": [ {{names}} ],
               "palettes": [ "Default", "* Random Cycle", "* Color 1", "* Colors 1&2",

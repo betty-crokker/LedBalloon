@@ -69,9 +69,32 @@ public sealed partial class SceneRow : ObservableObject
     /// <summary>True once this scene has a copy on at least one controller.</summary>
     public bool IsPublished => Preset is not null;
 
+    /// <summary>
+    /// What the house row says instead of "as it is now", when there is something better to say.
+    /// </summary>
+    /// <remarks>
+    /// "The house as it is now" over a house that is dark reads as a description of nothing. When
+    /// every light is off - most often because a timer turned them off - the row says so.
+    /// </remarks>
+    private string? _houseCaption;
+
+    /// <summary>Sets what the house row reads as; null puts it back to "as it is now".</summary>
+    public void SetHouseCaption(string? caption)
+    {
+        if (!IsTheHouse || string.Equals(_houseCaption, caption, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _houseCaption = caption;
+        OnPropertyChanged(nameof(Name));
+    }
+
     public string Name
     {
-        get => IsTheHouse ? "The house as it is now" : Scene?.Name ?? Preset?.Name ?? "Scene";
+        get => IsTheHouse
+            ? _houseCaption ?? "The house as it is now"
+            : Scene?.Name ?? Preset?.Name ?? "Scene";
         set
         {
             if (Scene is not { } scene || string.Equals(scene.Name, value, StringComparison.Ordinal))

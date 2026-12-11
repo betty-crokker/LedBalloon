@@ -1902,7 +1902,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
         // The last thing that happens at startup, and the first moment both halves are in hand:
         // the controllers have answered and the project describing them has loaded.
-        ReadSceneFromHouse();
+        ReadTheHouseAtStartup();
 
         Status = HasSegments
             ? "Click a segment on the photo to change what it is showing."
@@ -3163,6 +3163,8 @@ public sealed partial class MainViewModel : ViewModelBase
             : "On the house now."
         : SceneOnTheHouse is { } saved
             ? $"This is your scene '{saved.Name}'."
+            : _houseDark is { } dark
+                ? dark
             : _touchedTheHouse
                 ? "Not saved yet."
                 : "Not saved. The house was already showing this when the app opened.";
@@ -3189,7 +3191,16 @@ public sealed partial class MainViewModel : ViewModelBase
     private void ReadSceneFromHouse()
     {
         // Worked out from the house, never from the preview - see HouseStates.
-        Scene? showing = Project.Scenes.FirstOrDefault(HouseIsShowing);
+        //
+        // The open scene first when it is the one showing. Two scenes can describe the same house -
+        // an off house matches every scene that is off - and the one somebody is looking at is the
+        // answer they mean, rather than whichever happens to come first in the project.
+        Scene? showing = SelectedScene?.Scene is { } open && HouseIsShowing(open)
+            ? open
+            : Project.Scenes.FirstOrDefault(HouseIsShowing);
+
+        // Before the scene, whose change notification reads the line this sets.
+        DescribeTheDarkHouse();
 
         if (!ReferenceEquals(showing, SceneOnTheHouse))
         {
@@ -3203,6 +3214,231 @@ public sealed partial class MainViewModel : ViewModelBase
 
         DescribeTheHouse();
     }
+
+    /// <summary>
+    /// What the line under the picker says while the house is dark, or null while it is lit.
+    /// </summary>
+    private string? _houseDark;
+
+    /// <summary>What the house row reads as while the house is dark, kept for when the list is rebuilt.</summary>
+    private string? _houseCaption;
+
+    /// <summary>
+    /// Gives the house row something to say when every light is off.
+    /// <para>
+    /// "The house as it is now" over a dark house describes nothing, and the most common reason for
+    /// it - a timer turned it off - is the one thing the screen could not otherwise tell anybody.
+    /// So the row says when, and the line under it says which timer and what comes on next.
+    /// </para>
+    /// </summary>
+    private void DescribeTheDarkHouse()
+    {
+        string? caption = null;
+        string? said = null;
+
+        if (HouseIsDark())
+        {
+            DateTime now = DateTime.Now;
+            (ScheduleRow What, DateTime At)? last = LastTimer(now);
+
+            if (last is { What.SwitchOn: false } off)
+            {
+                caption = $"The house, off since {Since(off.At, now)}";
+                said = $"Everything is off. A timer turned it off {Spoken(off.What, off.At, now)}.";
+            }
+            else
+            {
+                caption = "The house, switched off";
+                said = "Everything is off.";
+            }
+
+            if (NextTimer(now) is { } next)
+            {
+                string? coming = next.What.Preset switch
+                {
+                    { Switch: true } => "The lights come back on",
+                    { Switch: null, Name: { } name } => $"{name} comes on",
+                    _ => null,
+                };
+
+                if (coming is not null)
+                {
+                    said += $" {coming} {Spoken(next.What, next.At, now)}.";
+                }
+            }
+        }
+
+        _houseDark = said;
+        _houseCaption = caption;
+
+        foreach (SceneRow row in Scenes)
+        {
+            row.SetHouseCaption(caption);
+        }
+
+        // The heading reads the row's name.
+        OnPropertyChanged(nameof(SceneTitle));
+    }
+
+    /// <summary>True when every controller is known and none of them is lighting anything.</summary>
+    private bool HouseIsDark()
+    {
+        IReadOnlyDictionary<string, WledState> live = HouseStates;
+        IReadOnlyList<string> keys = Project.ActiveControllerKeys();
+
+        if (live.Count == 0 || keys.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (string key in keys)
+        {
+            // A controller that has not answered may be lit, so the house is not known to be dark.
+            if (!live.TryGetValue(key, out WledState? now))
+            {
+                return false;
+            }
+
+            bool dark =
+                now.On == false ||
+                now.Brightness == 0 ||
+                (now.Segments is { Count: > 0 } segments && segments.All(s => s.On == false));
+
+            if (!dark)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>The timetable as moments: each line that fires something, with the line itself.</summary>
+    private List<(ScheduledChange When, ScheduleRow What)> TimetableLines() =>
+        [.. Schedule.Where(row => row.Preset is not null).Select(row => (row.ToChange(0), row))];
+
+    /// <summary>
+    /// Sunrise or sunset on a day, local to this machine, or null when the house has no location.
+    /// </summary>
+    /// <remarks>
+    /// Local to the PC rather than to the controllers' zone. The app is used at the house, and a
+    /// clock timer is read against the PC's clock as well, so the two at least agree with each other.
+    /// </remarks>
+    private TimeOnly? SunOn(DateOnly day, SunTrigger which) =>
+        _houseClock.Where is { } where
+            ? TimetableClock.SunLocal(day, where, which, TimeZoneInfo.Local)
+            : null;
+
+    /// <summary>The last timer to have fired before <paramref name="now"/>, by the timetable.</summary>
+    private (ScheduleRow What, DateTime At)? LastTimer(DateTime now) =>
+        TimetableClock.Last(TimetableLines(), now, SunOn);
+
+    /// <summary>The next timer to fire after <paramref name="now"/>.</summary>
+    private (ScheduleRow What, DateTime At)? NextTimer(DateTime now) =>
+        TimetableClock.Next(TimetableLines(), now, SunOn);
+
+    /// <summary>A moment in the past, short enough for the picker: "11:30 pm", "11:30 pm yesterday".</summary>
+    private static string Since(DateTime at, DateTime now)
+    {
+        string time = ClockTime(at);
+        int days = DateOnly.FromDateTime(now).DayNumber - DateOnly.FromDateTime(at).DayNumber;
+
+        return days switch
+        {
+            0 => time,
+            1 => $"{time} yesterday",
+            < 7 => at.ToString("dddd", CultureInfo.CurrentCulture),
+            _ => at.ToString("M", CultureInfo.CurrentCulture),
+        };
+    }
+
+    /// <summary>
+    /// When a line fired or fires, as a sentence would put it: "today at 4:38 pm, at sunset".
+    /// </summary>
+    private static string Spoken(ScheduleRow line, DateTime at, DateTime now)
+    {
+        int days = DateOnly.FromDateTime(at).DayNumber - DateOnly.FromDateTime(now).DayNumber;
+
+        string day = days switch
+        {
+            0 => "today",
+            -1 => "yesterday",
+            1 => "tomorrow",
+            > 1 and < 7 => $"on {at.ToString("dddd", CultureInfo.CurrentCulture)}",
+            > -7 and < -1 => $"on {at.ToString("dddd", CultureInfo.CurrentCulture)}",
+            _ => $"on {at.ToString("M", CultureInfo.CurrentCulture)}",
+        };
+
+        string sun = line.IsClock ? string.Empty : $", {line.Trigger?.Name?.ToLowerInvariant() ?? "at sunset"}";
+
+        return $"{day} at {ClockTime(at)}{sun}";
+    }
+
+    private static string ClockTime(DateTime at) =>
+        at.ToString("h:mm tt", CultureInfo.CurrentCulture).ToLowerInvariant();
+
+    /// <summary>
+    /// Opens the scene the last timer put on the house, when the house is still showing it.
+    /// <para>
+    /// At startup only. The picker otherwise opens on "the house as it is now" even when the house
+    /// is plainly showing Christmas because the sunset timer put it there - which is true and tells
+    /// nobody anything. Opened quietly: nothing is sent, because the house already shows it.
+    /// </para>
+    /// </summary>
+    private void OpenWhatTheTimerPutOn()
+    {
+        if (!LookingAtTheHouse)
+        {
+            // Somebody has already opened something; that is theirs to leave.
+            return;
+        }
+
+        if (LastTimer(DateTime.Now) is not { What.Preset: { Switch: null, Name: { } name } })
+        {
+            return;
+        }
+
+        if (Project.Scenes.FirstOrDefault(scene => NamesScene(name, scene)) is not { } scene ||
+            !HouseIsShowing(scene) ||
+            Scenes.FirstOrDefault(row => ReferenceEquals(row.Scene, scene)) is not { } row)
+        {
+            return;
+        }
+
+        _openingWhatIsShowing = true;
+        try
+        {
+            SelectedScene = row;
+        }
+        finally
+        {
+            _openingWhatIsShowing = false;
+        }
+
+        if (!ReferenceEquals(SceneOnTheHouse, scene))
+        {
+            SceneOnTheHouse = scene;
+        }
+    }
+
+    /// <summary>
+    /// Works out what the house is showing once the controllers, the project and the timetable have
+    /// all been read, and opens the picker on it when a timer put it there.
+    /// </summary>
+    /// <remarks>Internal so a test can run the end of startup without a scan.</remarks>
+    internal void ReadTheHouseAtStartup()
+    {
+        ReadSceneFromHouse();
+
+        // After the timetable has been read, so the picker can open on what the timer put there.
+        OpenWhatTheTimerPutOn();
+    }
+
+    /// <summary>
+    /// True while the picker is being moved to a scene the house is already showing, so opening it
+    /// neither previews it nor sends it.
+    /// </summary>
+    private bool _openingWhatIsShowing;
 
     /// <summary>
     /// Turns a preset into a scene in place, keeping the slot it already holds on the controllers.
@@ -4145,11 +4381,12 @@ public sealed partial class MainViewModel : ViewModelBase
     /// <summary>True when that line fires this scene rather than something else.</summary>
     private static bool FiresScene(ScheduleRow row, Scene scene)
     {
-        if (row.Preset is not { Switch: null, Name: { } name })
-        {
-            return false;
-        }
+        return row.Preset is { Switch: null, Name: { } name } && NamesScene(name, scene);
+    }
 
+    /// <summary>True when a timer's target name is this scene, under its name or its published one.</summary>
+    private static bool NamesScene(string name, Scene scene)
+    {
         return string.Equals(name.Trim(), scene.Name.Trim(), StringComparison.OrdinalIgnoreCase)
             || (scene.PublishedAs is { Length: > 0 } was
                 && string.Equals(name.Trim(), was.Trim(), StringComparison.OrdinalIgnoreCase));
@@ -4200,7 +4437,9 @@ public sealed partial class MainViewModel : ViewModelBase
         Scenes.Clear();
 
         // First, always: the list is what you can look at, and the house is one of those.
-        Scenes.Add(SceneRow.TheHouse(Project));
+        SceneRow house = SceneRow.TheHouse(Project);
+        house.SetHouseCaption(_houseCaption);
+        Scenes.Add(house);
 
         foreach (Scene scene in Project.Scenes)
         {
@@ -4287,15 +4526,24 @@ public sealed partial class MainViewModel : ViewModelBase
             return;
         }
 
-        // On the photo. Whether it reaches the house is what Sync decides, the same as every other
-        // change: with it on the house follows what is on screen, and opening a scene is a change to
-        // what is on screen. With it off this is a preview and the banner says so.
-        ShowPreview(SceneResolver.Resolve(Project, scene));
-        RefreshSceneHeading();
-
-        if (LiveSync)
+        if (_openingWhatIsShowing)
         {
-            ApplyScene();
+            // Already on the house, so there is nothing to preview and nothing to send.
+            ShowPreview(null);
+            RefreshSceneHeading();
+        }
+        else
+        {
+            // On the photo. Whether it reaches the house is what Sync decides, the same as every
+            // other change: with it on the house follows what is on screen, and opening a scene is
+            // a change to what is on screen. With it off this is a preview and the banner says so.
+            ShowPreview(SceneResolver.Resolve(Project, scene));
+            RefreshSceneHeading();
+
+            if (LiveSync)
+            {
+                ApplyScene();
+            }
         }
 
         foreach (string key in Project.ActiveControllerKeys())
@@ -8287,6 +8535,10 @@ public sealed partial class MainViewModel : ViewModelBase
             HasUnsavedChanges = unsavedBefore;
             OnPropertyChanged(nameof(SceneTimerNote));
             RefreshPresetGaps();
+
+            // A dark house is described by the timer that darkened it, which may just have changed.
+            DescribeTheDarkHouse();
+            OnPropertyChanged(nameof(SceneState));
         });
     }
 
