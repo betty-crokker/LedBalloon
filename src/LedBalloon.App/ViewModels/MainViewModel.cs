@@ -314,7 +314,6 @@ public sealed partial class MainViewModel : ViewModelBase
     [ObservableProperty] private Segment? _selectedSegment;
     [ObservableProperty] private HousePreset? _selectedPreset;
     [ObservableProperty] private SceneRow? _selectedScene;
-    [ObservableProperty] private LookRow? _selectedLook;
     [ObservableProperty] private DeviceViewModel? _selectedDevice;
     [ObservableProperty] private bool _isScanning;
     [ObservableProperty] private bool _isDrawingSegment;
@@ -1688,7 +1687,6 @@ public sealed partial class MainViewModel : ViewModelBase
             _pendingOutputSettings.Clear();
 
             // The lists point at objects belonging to the project just replaced.
-            SelectedLook = null;
             SelectedScene = null;
             RebuildLooks();
             RebuildScenes();
@@ -2585,6 +2583,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
         var published = new HashSet<string>(StringComparer.Ordinal);
         var removed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var rewritten = new HashSet<Scene>();
         bool anyPalettes = false;
 
         _driftKept.Clear();
@@ -2618,7 +2617,15 @@ public sealed partial class MainViewModel : ViewModelBase
 
             if (device.DeviceKey is { } key && Project.SegmentsOn(key).Count > 0)
             {
-                foreach (Scene scene in Project.Scenes)
+                // A playlist that finishes dark finishes on the preset the timers use for it.
+                if (Project.Scenes.Any(scene => PlaylistPlan.For(Project, scene, key) is { EndsDark: true }))
+                {
+                    await ScenePublisher.PublishAsync(key, book, TimedSwitch.Off());
+                }
+
+                // The ones that run a playlist last, because a playlist names its scenes by slot and
+                // a scene saved for the first time has none until it is written.
+                foreach (Scene scene in Project.Scenes.OrderBy(scene => scene.Playlists.Count > 0))
                 {
                     // A scene that names no run on this box has nothing to say here. Publishing
                     // anyway would put an adopted "Bpm" on North that blacks it out, which is
@@ -2638,7 +2645,7 @@ public sealed partial class MainViewModel : ViewModelBase
                         continue;
                     }
 
-                    WledPreset preset = ScenePublisher.BuildFor(Project, scene, key);
+                    WledPreset preset = ScenePublisher.BuildFor(Project, scene, key, book.Presets);
 
                     // The house's palettes put on this controller and the preset pointed at where
                     // they sit here. Before the comparison, not after: a palette landing in a
@@ -2665,6 +2672,11 @@ public sealed partial class MainViewModel : ViewModelBase
                         lock (published)
                         {
                             published.Add(scene.Id);
+
+                            if (preset.Playlist is not null)
+                            {
+                                rewritten.Add(scene);
+                            }
                         }
                     }
 
@@ -2705,6 +2717,7 @@ public sealed partial class MainViewModel : ViewModelBase
         }
 
         await Task.WhenAll(Devices.ToList().Select(PublishTo));
+        await RestartAsync(rewritten);
 
         // Recorded once the controllers have it, so a rename knows which slot to land in and the
         // list can say whether the timers can reach this yet.
@@ -3052,6 +3065,9 @@ public sealed partial class MainViewModel : ViewModelBase
 
             if (!value)
             {
+                _lookSwitchedOff = OpenLook is { } worn && SelectedScene?.Scene is { } open
+                    ? (open.Id, segment.Id, worn.Id)
+                    : null;
                 ChooseSegmentRole(segment.Id, new SegmentChoice { Kind = SegmentChoiceKind.Off, Description = "Off" });
                 RefreshSegmentLit();
                 return;
@@ -3062,12 +3078,16 @@ public sealed partial class MainViewModel : ViewModelBase
         }
     }
 
+    /// <summary>The look a stretch wore when it was switched off, so switching it back on finds it.</summary>
+    private (string Scene, string Segment, string Look)? _lookSwitchedOff;
+
     private void RefreshSegmentLit()
     {
         OnPropertyChanged(nameof(SegmentHasSceneSwitch));
         OnPropertyChanged(nameof(SegmentLitInScene));
         OnPropertyChanged(nameof(SegmentEditorTitle));
         OnPropertyChanged(nameof(SegmentCanHaveOwnColors));
+        RefreshLook();
     }
 
     /// <summary>
@@ -3096,6 +3116,11 @@ public sealed partial class MainViewModel : ViewModelBase
         {
             entry.On = null;
         }
+        else if (_lookSwitchedOff is { } was && was.Scene == scene.Id && was.Segment == segment.Id &&
+                 Project.FindLook(was.Look) is not null)
+        {
+            scene.Wear(segment.Id, was.Look);
+        }
         else
         {
             var fresh = new SceneEntry();
@@ -3117,8 +3142,6 @@ public sealed partial class MainViewModel : ViewModelBase
 
             scene.Segments[segment.Id] = fresh;
         }
-
-        Project.BindLooks(scene);
 
         SceneEdited = true;
         _editedScenes.Add(scene.Id);
@@ -3314,7 +3337,7 @@ public sealed partial class MainViewModel : ViewModelBase
     /// contradict the Name it button standing next to it.
     /// </para>
     /// </summary>
-    private void ReadSceneFromHouse()
+    internal void ReadSceneFromHouse()
     {
         // Worked out from the house, never from the preview - see HouseStates.
         //
@@ -3377,7 +3400,7 @@ public sealed partial class MainViewModel : ViewModelBase
         }
         else if (SceneOnTheHouse is { } showing)
         {
-            doing = $"showing {showing.Name}";
+            doing = $"showing {showing.Name}{StepBeingShown(showing)}";
         }
         else
         {
@@ -3671,6 +3694,25 @@ public sealed partial class MainViewModel : ViewModelBase
                 return false;
             }
 
+            // A playlist is on when it is the one being played, whichever of its scenes is up. And a
+            // scene that is only up because a playlist has got to it is not what was put there.
+            Scene? playing = PlayingOn(key, now);
+
+            if (PlaylistPlan.For(Project, scene, key) is not null)
+            {
+                if (Project.Covers(scene, key) && (now.On == false || !ReferenceEquals(playing, scene)))
+                {
+                    return false;
+                }
+
+                continue;
+            }
+
+            if (playing is not null)
+            {
+                return false;
+            }
+
             WledState wanted = SceneResolver.ResolveFor(Project, scene, key);
 
             // A house that is off is not showing a scene that is on, whatever its segments say.
@@ -3898,11 +3940,6 @@ public sealed partial class MainViewModel : ViewModelBase
         Project.Scenes.Add(scene);
 
         RebuildScenes();
-        foreach (LookRow row in Looks)
-        {
-            row.RefreshReach();
-        }
-
         SelectedScene = Scenes.FirstOrDefault(row => ReferenceEquals(row.Scene, scene));
 
         AfterProjectChanged(said);
@@ -3942,7 +3979,9 @@ public sealed partial class MainViewModel : ViewModelBase
         RefreshSceneHeading();
         DescribeHouseStatus();
 
-        Status = $"'{row.Name}' is on the house.";
+        Status = row.Scene is { } shown && PlaylistIsWaiting(shown)
+            ? PlaylistNeedsSaving(shown)
+            : $"'{row.Name}' is on the house.";
     }
 
     /// <summary>What the segment editor is called: the segment, and the scene it is being changed in.</summary>
@@ -3979,10 +4018,6 @@ public sealed partial class MainViewModel : ViewModelBase
         Project.Scenes.Add(scene);
 
         RebuildScenes();
-        foreach (LookRow row in Looks)
-        {
-            row.RefreshReach();
-        }
         SelectedScene = Scenes.FirstOrDefault(row => ReferenceEquals(row.Scene, scene));
 
         AfterProjectChanged(
@@ -4020,11 +4055,14 @@ public sealed partial class MainViewModel : ViewModelBase
         // Resolved from the layout now, rather than recalled from whenever it was written down, so
         // a run whose length was corrected since is covered to its real end.
         _applyingScene = true;
+        bool waiting = false;
         try
         {
             foreach ((string key, WledState state) in SceneResolver.Resolve(Project, scene))
             {
-                Send(DeviceFor(key), state);
+                WledState patch = StartingOrStopping(scene, key, state, out bool unsaved);
+                waiting |= unsaved;
+                Send(DeviceFor(key), patch);
             }
         }
         finally
@@ -4043,7 +4081,7 @@ public sealed partial class MainViewModel : ViewModelBase
             ShowPreview(null);
             RefreshSceneHeading();
 
-            Status = $"Applied '{scene.Name}'.";
+            Status = waiting ? PlaylistNeedsSaving(scene) : $"Applied '{scene.Name}'.";
             return;
         }
 
@@ -4055,179 +4093,6 @@ public sealed partial class MainViewModel : ViewModelBase
 
     /// <summary>Named appearances, each defined once and worn wherever you like.</summary>
     public ObservableCollection<LookRow> Looks { get; } = [];
-
-    /// <summary>
-    /// Writes down what the selected run currently looks like, under a name.
-    /// <para>
-    /// The same way round as capturing a scene: get it looking right, then name it. Naming is a
-    /// promotion rather than a requirement — most runs in most scenes are one-offs.
-    /// </para>
-    /// </summary>
-    [RelayCommand]
-    private void NameThisLook()
-    {
-        if (SelectedSegment is not { } segment || AppearanceOf(segment) is not { } appearance)
-        {
-            Status = "Pick a stretch on the photo first — a look is one stretch's appearance.";
-            return;
-        }
-
-        var look = new Look { Name = Project.UniqueLookName($"{segment.Name} look") };
-        appearance.CopyTo(look);
-        Project.Looks.Add(look);
-
-        RebuildLooks();
-        SelectedLook = Looks.FirstOrDefault(row => ReferenceEquals(row.Look, look));
-
-        AfterProjectChanged($"'{look.Name}' written down. Rename it, then use it on any stretch you like.");
-    }
-
-    /// <summary>Puts the chosen look on the chosen run.</summary>
-    [RelayCommand]
-    private void ApplyLook()
-    {
-        if (SelectedLook is not { } row || SelectedSegment is not { } segment)
-        {
-            Status = "Pick a stretch on the photo to put this look on.";
-            return;
-        }
-
-        // With several segments on either side of it, no patch to one segment can say it: the scene is
-        // told the stretch wears the look, and goes out whole.
-        if (row.Look is { Split.Count: > 0 } or { Pattern.Count: > 0 } || OpenSplit is not null || SegmentPattern)
-        {
-            ReadTheSegmentAgain(0);
-            EditInScene((entry, _) =>
-            {
-                new Appearance().CopyTo(entry);
-                entry.LookId = row.Look.Id;
-            });
-        }
-        else
-        {
-            Send(
-                DeviceFor(segment),
-                WledState.ForSegment(
-                    Project.WledSegmentIdFor(segment),
-                    wled => SceneResolver.Apply(wled, row.Look)));
-        }
-
-        Status = LiveSync
-            ? $"'{segment.Name}' is wearing '{row.Name}'."
-            : $"'{segment.Name}' is wearing '{row.Name}' on the photo. Press Send when you want it.";
-    }
-
-    /// <summary>
-    /// Makes the chosen look mean what the chosen run currently looks like.
-    /// <para>
-    /// This is the edit that reaches backwards, so the panel says how many scenes it will change
-    /// before it is pressed rather than afterwards.
-    /// </para>
-    /// </summary>
-    [RelayCommand]
-    private void UpdateLook()
-    {
-        if (SelectedLook is not { } row || SelectedSegment is not { } segment ||
-            AppearanceOf(segment) is not { } appearance)
-        {
-            Status = "Pick a stretch on the photo to take the new appearance from.";
-            return;
-        }
-
-        appearance.CopyTo(row.Look);
-
-        foreach (LookRow each in Looks)
-        {
-            each.RefreshReach();
-        }
-
-        OnSelectedSceneChanged(SelectedScene);
-
-        AfterProjectChanged(row.SceneCount == 0
-            ? $"'{row.Name}' now means what '{segment.Name}' looks like."
-            : $"'{row.Name}' now means what '{segment.Name}' looks like, in {row.SceneCount} scene(s).");
-    }
-
-    /// <summary>
-    /// Removes a look, writing what it meant into every scene wearing it first.
-    /// <para>
-    /// A dangling reference resolves to nothing, which would take those runs dark. Nobody deleting
-    /// a name means "and turn those off", so the description is inlined and the scenes go on
-    /// looking exactly as they did — they simply stop following this name.
-    /// </para>
-    /// </summary>
-    /// <summary>Renames a look, asking for the new name the way everything else here asks.</summary>
-    /// <remarks>
-    /// There used to be a text box under the picker holding the same name the picker was already
-    /// showing, which read as two different things to fill in.
-    /// </remarks>
-    [RelayCommand]
-    private async Task RenameLookAsync()
-    {
-        if (SelectedLook is not { } row || Ask is not { } ask)
-        {
-            return;
-        }
-
-        ConfirmResult answer = await ask(new ConfirmRequest(
-            Title: $"Rename '{row.Name}'?",
-            Message: "Every scene wearing this look follows the new name.",
-            AcceptText: "Rename",
-            CancelText: "Cancel",
-            InputLabel: "Look name",
-            InputDefault: row.Name));
-
-        if (answer.Accepted && answer.Input is { Length: > 0 } name)
-        {
-            row.Name = name;
-            HasUnsavedChanges = true;
-        }
-    }
-
-    [RelayCommand]
-    private async Task DeleteLookAsync()
-    {
-        if (SelectedLook is not { } row || Ask is not { } ask)
-        {
-            return;
-        }
-
-        int scenes = row.SceneCount;
-
-        ConfirmResult answer = await ask(new ConfirmRequest(
-            Title: $"Remove '{row.Name}'?",
-            Message: scenes == 0
-                ? "No scene uses it, so nothing changes."
-                : $"{scenes} scene(s) use it. They keep looking exactly as they do now — what this " +
-                  "look means is written into each of them — but they stop following the name, so " +
-                  "there is no longer one place to change them all from.",
-            AcceptText: "Remove",
-            CancelText: "Keep it"));
-
-        if (!answer.Accepted)
-        {
-            return;
-        }
-
-        foreach (Scene scene in Project.Scenes)
-        {
-            foreach (SceneEntry entry in scene.Segments.Values)
-            {
-                if (string.Equals(entry.LookId, row.Look.Id, StringComparison.Ordinal))
-                {
-                    row.Look.CopyTo(entry);
-                    entry.LookId = null;
-                }
-            }
-        }
-
-        Project.Looks.Remove(row.Look);
-
-        RebuildLooks();
-        SelectedLook = null;
-
-        AfterProjectChanged($"Removed '{row.Name}'. Revert to put it back.");
-    }
 
     /// <summary>What a run currently looks like on the photo, which is what a look is made from.</summary>
     private Appearance? AppearanceOf(Segment segment)
@@ -4252,13 +4117,8 @@ public sealed partial class MainViewModel : ViewModelBase
             : null;
     }
 
-    /// <summary>True when there is a look to pick, so the picker can say so by being dead.</summary>
-    public bool HasLooks => Looks.Count > 0;
-
     private void RebuildLooks()
     {
-        string? was = SelectedLook?.Look.Id;
-
         Looks.Clear();
 
         foreach (Look look in Project.Looks)
@@ -4266,13 +4126,7 @@ public sealed partial class MainViewModel : ViewModelBase
             Looks.Add(new LookRow(Project, look));
         }
 
-        if (was is not null)
-        {
-            SelectedLook = Looks.FirstOrDefault(row =>
-                string.Equals(row.Look.Id, was, StringComparison.Ordinal));
-        }
-
-        OnPropertyChanged(nameof(HasLooks));
+        RefreshLook();
     }
 
     /// <summary>
@@ -4379,6 +4233,12 @@ public sealed partial class MainViewModel : ViewModelBase
             return;
         }
 
+        // What a controller running a playlist shows belongs to the scenes in the playlist.
+        if (scene.Playlists.ContainsKey(controllerKey))
+        {
+            return;
+        }
+
         scene.On = patch.On ?? scene.On;
         if (patch.Brightness is not null)
         {
@@ -4396,6 +4256,25 @@ public sealed partial class MainViewModel : ViewModelBase
                 continue;
             }
 
+            if (ReferenceEquals(run, SelectedSegment) && OpenLook is { } look)
+            {
+                // Whether it is lit is this scene's business, not the look's.
+                WledSegment said = touched.Clone();
+                said.On = null;
+
+                if (look.Split is { Count: > 0 })
+                {
+                    AbsorbIntoSplit(look, run, said);
+                }
+                else
+                {
+                    SceneResolver.AbsorbInto(look, said);
+                }
+
+                NoteLookEdited(look);
+                continue;
+            }
+
             if (!scene.Segments.TryGetValue(run.Id, out SceneEntry? entry))
             {
                 entry = new SceneEntry();
@@ -4404,6 +4283,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
             if (Project.Wearing(entry).Split is { Count: > 0 })
             {
+                OwnSettings(entry);
                 AbsorbIntoSplit(entry, run, touched);
             }
             else
@@ -4411,13 +4291,6 @@ public sealed partial class MainViewModel : ViewModelBase
                 SceneResolver.Absorb(entry, touched, Project.Wearing(entry));
             }
         }
-
-        // An edit writes the segment's own fields into the scene, which is how a segment wearing a
-        // named look stops wearing it the moment anything is changed - including changing it back.
-        // Two segments showing the same thing then read as two different things, one named and one
-        // not, and the one that lost the name silently stopped following it. Binding happened only
-        // when a scene was first captured.
-        Project.BindLooks(scene);
 
         SceneEdited = true;
 
@@ -4485,6 +4358,15 @@ public sealed partial class MainViewModel : ViewModelBase
             return;
         }
 
+        if (Project.Playlists.Where(list => list.Uses(scene.Id)).Select(list => $"'{list.Name}'").ToArray()
+            is { Length: > 0 } lists)
+        {
+            Status = $"'{scene.Name}' cannot be removed while the playlist{(lists.Length == 1 ? "" : "s")} " +
+                     $"{string.Join(" and ", lists)} {(lists.Length == 1 ? "uses" : "use")} it. " +
+                     "Take it out first, under Playlists.";
+            return;
+        }
+
         ConfirmResult answer = await ask(new ConfirmRequest(
             Title: $"Remove '{scene.Name}'?",
             Message: scene.PublishedAs is null
@@ -4507,11 +4389,6 @@ public sealed partial class MainViewModel : ViewModelBase
 
         RebuildScenes();
         SelectedScene = null;
-
-        foreach (LookRow row in Looks)
-        {
-            row.RefreshReach();
-        }
 
         AfterProjectChanged($"Removed '{scene.Name}'. Revert to put it back.");
     }
@@ -4542,6 +4419,9 @@ public sealed partial class MainViewModel : ViewModelBase
             return DriftChoice.Skip;
         }
 
+        // A playlist changed in the WLED app is a list of slots, which need not be scenes here.
+        bool canReadBack = !scene.Playlists.ContainsKey(report.ControllerKey);
+
         // Marshalled onto the UI thread. By the time publishing reaches here it is on a thread-pool
         // thread -- the Core calls it awaits all use ConfigureAwait(false) -- and a window cannot be
         // opened from there. Asking without this threw instead of asking, which is the worst of both
@@ -4552,11 +4432,13 @@ public sealed partial class MainViewModel : ViewModelBase
                 $"Something changed it there \u2014 the WLED app or the phone, most likely. Saving " +
                 "would write the scene over it.\n\n" +
                 "Use the scene: the controller's version is replaced.\n" +
-                "Take the controller's version: it is read back into the scene, the way adopting a " +
-                "preset does, and every controller this scene covers gets it at the next save.",
+                (canReadBack
+                    ? "Take the controller's version: it is read back into the scene, the way adopting a " +
+                      "preset does, and every controller this scene covers gets it at the next save."
+                    : "Leave it for now: the controller keeps what it has, and you are asked again next time."),
             AcceptText: "Use the scene",
             CancelText: "Leave it for now",
-            AlternateText: "Take the controller's version")));
+            AlternateText: canReadBack ? "Take the controller's version" : null)));
 
         switch (answer.Choice)
         {
@@ -4603,9 +4485,7 @@ public sealed partial class MainViewModel : ViewModelBase
     }
 
     /// <summary>True when a scene has anything to say about the runs on one controller.</summary>
-    private bool Mentions(Scene scene, string controllerKey) =>
-        scene.UnlistedSegmentsOff ||
-        Project.SegmentsOn(controllerKey).Any(run => scene.Segments.ContainsKey(run.Id));
+    private bool Mentions(Scene scene, string controllerKey) => Project.Covers(scene, controllerKey);
 
     /// <summary>
     /// Scenes whose published copies are to be deleted on the next save. Held rather than acted on
@@ -4844,7 +4724,7 @@ public sealed partial class MainViewModel : ViewModelBase
             ShowPreview(SceneResolver.Resolve(Project, scene));
             RefreshSceneHeading();
 
-            if (LiveSync)
+            if (LiveSync && !_redrawingScene)
             {
                 ApplyScene();
             }
@@ -4859,6 +4739,17 @@ public sealed partial class MainViewModel : ViewModelBase
                 scene.BrightnessOn(key),
                 scene.Mentions(Project.SegmentsOn(key).Select(segment => segment.Id)),
                 BrightnessReaches(scene, key));
+
+            if (value?.Scene is not null)
+            {
+                group.Runs = RunsOn(scene, key);
+
+                if (group.RunsPlaylist)
+                {
+                    SceneDetails.Add(group);
+                    continue;
+                }
+            }
 
             foreach (Segment run in Project.SegmentsOn(key))
             {
@@ -5294,25 +5185,82 @@ public sealed partial class MainViewModel : ViewModelBase
     public bool SegmentCanHavePattern =>
         SelectedSegment is { Count: > 1 } && SegmentHasSceneSwitch && SegmentLitInScene && !SegmentOwnColors;
 
-    private List<string>? OpenPattern =>
-        SelectedSegment is { } segment &&
-        SelectedScene?.Scene is { } scene &&
-        scene.Segments.TryGetValue(segment.Id, out SceneEntry? entry)
-            ? Project.Wearing(entry).Pattern
-            : null;
+    /// <summary>The pattern as the editor shows it: a copy, with its spacing said. See <see cref="Appearance.TidyPattern"/>.</summary>
+    private SplitSegment? OpenPattern
+    {
+        get
+        {
+            if (OpenEntry is not { } entry || Project.Wearing(entry) is not { Pattern.Count: > 0 } wearing)
+            {
+                return null;
+            }
+
+            var copy = new SplitSegment();
+            wearing.CopyTo(copy);
+            copy.TidyPattern();
+            return copy;
+        }
+    }
+
+    private void EditPattern(Action<Appearance, List<string>> change) =>
+        EditInScene((entry, _) =>
+        {
+            entry.TidyPattern();
+
+            if (entry.Pattern is { Count: > 0 } pattern)
+            {
+                change(entry, pattern);
+            }
+        });
+
+    private int PatternColors => OpenPattern?.Pattern?.Count ?? 1;
+
+    /// <summary>How many LEDs in a row each color lights.</summary>
+    public decimal? PatternUse
+    {
+        get => OpenPattern?.PatternUse ?? 1;
+        set
+        {
+            if (value is { } leds && leds != PatternUse && !_suppressPush)
+            {
+                EditPattern((entry, pattern) => entry.PatternUse = (int)Math.Clamp(
+                    leds, 1, SceneResolver.WidestPatternUse(pattern.Count, entry.PatternGap ?? 0)));
+            }
+        }
+    }
+
+    /// <summary>How many LEDs are dark before each color.</summary>
+    public decimal? PatternGap
+    {
+        get => OpenPattern?.PatternGap ?? 0;
+        set
+        {
+            if (value is { } leds && leds != PatternGap && !_suppressPush)
+            {
+                EditPattern((entry, pattern) => entry.PatternGap = (int)Math.Clamp(
+                    leds, 0, SceneResolver.WidestPatternGap(pattern.Count, entry.PatternUse ?? 1)));
+            }
+        }
+    }
+
+    public decimal PatternUseLimit =>
+        Math.Max(SceneResolver.WidestPatternUse(PatternColors, (int)(PatternGap ?? 0)), 1);
+
+    public decimal PatternGapLimit =>
+        Math.Max(SceneResolver.WidestPatternGap(PatternColors, (int)(PatternUse ?? 1)), 0);
 
     /// <summary>
     /// Whether the run repeats a pattern of colors, each drawn with the effect on its own bulbs.
     /// </summary>
     /// <remarks>
-    /// Ticking it starts on black, red, black, green, black, blue, black, yellow, and puts on
+    /// Choosing it starts on red, green, blue and yellow with a dark LED between, and puts on
     /// Colortwinkles in each bulb's own color: the effect it was asked for, bulbs coming in and out
     /// on their own while the order along the run holds. Both are only a start; the effect is the
     /// ordinary picker below.
     /// </remarks>
     public bool SegmentPattern
     {
-        get => OpenPattern is { Count: > 0 };
+        get => OpenPattern is not null;
         set
         {
             if (value == SegmentPattern || _suppressPush)
@@ -5330,7 +5278,7 @@ public sealed partial class MainViewModel : ViewModelBase
                     // Back to one color: the first one that was lit, on the same effect.
                     string? first = entry.Pattern?.FirstOrDefault(hex =>
                         RgbColor.TryParse(hex, out RgbColor c) && (c.R | c.G | c.B) != 0);
-                    entry.Pattern = null;
+                    entry.ClearPattern();
                     if (first is not null)
                     {
                         entry.PrimaryHex = first;
@@ -5339,7 +5287,9 @@ public sealed partial class MainViewModel : ViewModelBase
                     return;
                 }
 
-                entry.Pattern = ["#000000", "#FF0000", "#000000", "#00FF00", "#000000", "#0000FF", "#000000", "#FFFF00"];
+                entry.Pattern = ["#FF0000", "#00FF00", "#0000FF", "#FFFF00"];
+                entry.PatternUse = 1;
+                entry.PatternGap = 1;
                 entry.Pixels = null;
 
                 if (controller is not null)
@@ -5366,27 +5316,25 @@ public sealed partial class MainViewModel : ViewModelBase
         return -1;
     }
 
-    /// <summary>Adds a step to the end of the pattern, dark, up to the longest WLED can space.</summary>
+    /// <summary>Adds a color to the end of the pattern, white until it is changed.</summary>
     [RelayCommand]
-    private void AddPatternStep() =>
-        EditInScene((entry, _) =>
+    private void AddPatternColor()
+    {
+        if (CanAddPatternColor)
         {
-            if (entry.Pattern is { Count: < SceneResolver.MaxPatternLength } pattern)
-            {
-                pattern.Add("#000000");
-            }
-        });
+            EditPattern((_, pattern) => pattern.Add("#FFFFFF"));
+        }
+    }
 
-    /// <summary>Takes the last step off the pattern, keeping at least one.</summary>
+    /// <summary>Takes the last color off the pattern, keeping at least one.</summary>
     [RelayCommand]
-    private void RemovePatternStep() =>
-        EditInScene((entry, _) =>
+    private void RemovePatternColor()
+    {
+        if (CanRemovePatternColor)
         {
-            if (entry.Pattern is { Count: > 1 } pattern)
-            {
-                pattern.RemoveAt(pattern.Count - 1);
-            }
-        });
+            EditPattern((_, pattern) => pattern.RemoveAt(pattern.Count - 1));
+        }
+    }
 
     private void SetPatternColor(int index, Color color)
     {
@@ -5395,9 +5343,9 @@ public sealed partial class MainViewModel : ViewModelBase
             return;
         }
 
-        EditInScene((entry, _) =>
+        EditPattern((_, pattern) =>
         {
-            if (entry.Pattern is { } pattern && index < pattern.Count)
+            if (index < pattern.Count)
             {
                 pattern[index] = new RgbColor(color.R, color.G, color.B).ToHex();
             }
@@ -5407,9 +5355,9 @@ public sealed partial class MainViewModel : ViewModelBase
     /// <summary>
     /// Changes what the stretch wears in the open scene and puts the scene back on the photo - and on
     /// the house, with the lights following along - since a pattern or a split is several segments
-    /// and no single patch can say it.
+    /// and no single patch can say it. A stretch wearing a named look is the look being edited.
     /// </summary>
-    private void EditInScene(Action<SceneEntry, WledDevice?> change)
+    private void EditInScene(Action<Appearance, WledDevice?> change)
     {
         if (SelectedSegment is not { } segment)
         {
@@ -5432,24 +5380,30 @@ public sealed partial class MainViewModel : ViewModelBase
             scene.Segments[segment.Id] = entry;
         }
 
-        // Changed here, so no longer the named look it may have been wearing - the same as any
-        // other edit to one run in one scene.
-        if (entry.LookId is not null)
-        {
-            Project.Wearing(entry).CopyTo(entry);
-            entry.LookId = null;
-        }
+        Appearance edited = OpenLook ?? (Appearance)OwnSettings(entry);
 
         // A copy, so a box changed later cannot reach back into a list the scene has moved on from.
-        entry.Pattern = entry.Pattern is null ? null : [.. entry.Pattern];
+        edited.Pattern = edited.Pattern is null ? null : [.. edited.Pattern];
 
-        change(entry, DeviceFor(segment)?.Device);
+        change(edited, DeviceFor(segment)?.Device);
 
+        if (edited is Look look)
+        {
+            NoteLookEdited(look);
+        }
+
+        AfterWearingChanged(scene);
+    }
+
+    private void AfterWearingChanged(Scene scene)
+    {
         SceneEdited = true;
         _editedScenes.Add(scene.Id);
 
         OnSelectedSceneChanged(SelectedScene);
-        AfterProjectChanged($"'{scene.Name}' changed. Save to put it on the controllers.");
+        AfterProjectChanged(OpenLook is { } look
+            ? $"The look '{look.Name}' changed, everywhere it is used. Save to put it on the controllers."
+            : $"'{scene.Name}' changed. Save to put it on the controllers.");
         RefreshPattern();
     }
 
@@ -5458,7 +5412,7 @@ public sealed partial class MainViewModel : ViewModelBase
     {
         SegmentPatternColors.Clear();
 
-        if (OpenPattern is { } pattern)
+        if (OpenPattern?.Pattern is { } pattern)
         {
             for (int i = 0; i < pattern.Count; i++)
             {
@@ -5480,7 +5434,18 @@ public sealed partial class MainViewModel : ViewModelBase
         OnPropertyChanged(nameof(SegmentShowsPalette));
         OnPropertyChanged(nameof(SegmentColorNote));
         OnPropertyChanged(nameof(SegmentPatternSummary));
+        OnPropertyChanged(nameof(CanAddPatternColor));
+        OnPropertyChanged(nameof(CanRemovePatternColor));
+
+        // The limits first: a number box set above the limit it still has would pull it back down.
+        OnPropertyChanged(nameof(PatternUseLimit));
+        OnPropertyChanged(nameof(PatternGapLimit));
+        OnPropertyChanged(nameof(PatternUse));
+        OnPropertyChanged(nameof(PatternGap));
+        OnPropertyChanged(nameof(SegmentPatternWarning));
+        OnPropertyChanged(nameof(HasSegmentPatternWarning));
         RefreshSplit();
+        RefreshLook();
     }
 
     /// <summary>Whether the effect's own color boxes are shown: not while a pattern supplies the colors.</summary>
@@ -5491,20 +5456,52 @@ public sealed partial class MainViewModel : ViewModelBase
     {
         get
         {
-            if (OpenPattern is not { Count: > 0 } pattern || SelectedSegment is not { } segment)
+            if (OpenPattern is not { } look || SelectedSegment is not { } segment)
             {
                 return string.Empty;
             }
 
-            int lit = pattern.Count(hex => RgbColor.TryParse(hex, out RgbColor c) && (c.R | c.G | c.B) != 0);
-            string layers = lit == 1 ? "1 color" : $"{lit} colors";
+            int use = look.PatternUse ?? 1;
+            int period = look.Pattern!.Count * (use + (look.PatternGap ?? 0));
 
-            return $"Repeats every {pattern.Count} LEDs along {segment.Count}. Black is dark. " +
-                   $"Each of the {layers} runs the effect on its own bulbs, in its own color, " +
-                   "as a segment of its own. " +
+            return $"Repeats every {period} {(period == 1 ? "LED" : "LEDs")} along {segment.Count}. " +
+                   (use > 1 ? $"The {use} LEDs of a color light and fade together, as one wide light. " : string.Empty) +
                    "Colortwinkles keeps the colors independent; Twinklefox and Twinklecat twinkle them in step.";
         }
     }
+
+    public bool CanAddPatternColor =>
+        OpenPattern is { Pattern.Count: < SceneResolver.MaxPatternColors } look &&
+        SceneResolver.WidestPatternGap(look.Pattern.Count + 1, look.PatternUse ?? 1) >= (look.PatternGap ?? 0);
+
+    public bool CanRemovePatternColor => OpenPattern is { Pattern.Count: > 1 };
+
+    /// <summary>Said when the pattern has more colors than the controller has segments left for.</summary>
+    /// <remarks>
+    /// WLED drops what it has no room for without a word, and the LEDs concerned just stay dark. Not
+    /// said while the controller has not answered, since how many it holds is not known then.
+    /// </remarks>
+    public string SegmentPatternWarning
+    {
+        get
+        {
+            if (OpenPattern is null || OpenEntry is not { } entry || SelectedSegment is not { } segment ||
+                DeviceFor(segment)?.Capabilities is null)
+            {
+                return string.Empty;
+            }
+
+            int needed = SceneResolver.Layered(segment, Project.Wearing(entry)).Count;
+            int room = MostSegments;
+
+            return needed <= room
+                ? string.Empty
+                : $"Each color needs a segment, and the controller only has room for {room} more in this scene. " +
+                  $"This pattern has {needed}. Remove {needed - room}, or some LEDs will stay dark.";
+        }
+    }
+
+    public bool HasSegmentPatternWarning => SegmentPatternWarning.Length > 0;
 
     /// <summary>The most LEDs a run can have and still be offered a color box per LED.</summary>
     /// <remarks>
@@ -5875,6 +5872,7 @@ public sealed partial class MainViewModel : ViewModelBase
                     EffectSimulation.DefaultFrameMilliseconds, FrameTime.MinimumFrameDelay);
 
         bool deaf = !HasSound(segment.ControllerKey);
+        Appearance? pattern = ReferenceEquals(segment, SelectedSegment) ? OpenPattern : null;
 
         for (int i = 0; i < device.Effects.Count; i++)
         {
@@ -5889,7 +5887,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
             yield return new PickerOption(i, device.Effects[i])
             {
-                Preview = EffectThumbnail.For(i, device.Effects, like, gradient, timing),
+                Preview = EffectThumbnail.For(i, device.Effects, like, gradient, timing, pattern),
             };
         }
     }
@@ -7019,6 +7017,15 @@ public sealed partial class MainViewModel : ViewModelBase
             return;
         }
 
+        if (Mode == AppMode.Design && SelectedScene?.Scene is { } running && segment.ControllerKey is { } runs &&
+            PlaylistPlan.For(Project, running, runs) is { } playlist)
+        {
+            SelectedSegment = null;
+            Status = $"{NameOf(runs)} runs the playlist '{playlist.Name}' in this scene. " +
+                     $"Choose \"Show these effects\" there to change {segment.Name}.";
+            return;
+        }
+
         WledSegment? before = LiveSegmentFor(segment)?.Clone();
 
         // What the open scene said about this segment, and whether anything was waiting to be
@@ -7030,13 +7037,15 @@ public sealed partial class MainViewModel : ViewModelBase
             : null;
         bool wasUnsaved = HasUnsavedChanges;
         bool wasEdited = SceneEdited;
-        bool wasListed = scene is not null && _editedScenes.Contains(scene.Id);
+        string[] listedBefore = [.. _editedScenes];
+        LooksAsTheyWere looksBefore = RememberLooks();
 
         bool saved = await show();
 
         if (!saved && scene is not null && ReferenceEquals(SelectedScene?.Scene, scene))
         {
-            PutTheSceneBack(segment, scene, entryBefore, wasUnsaved, wasEdited, wasListed);
+            PutLooksBack(looksBefore);
+            PutTheSceneBack(segment, scene, entryBefore, wasUnsaved, wasEdited, listedBefore);
             SelectedSegment = null;
             return;
         }
@@ -7077,8 +7086,8 @@ public sealed partial class MainViewModel : ViewModelBase
     /// box or one of the extra sliders was not put back at all.
     /// <para>
     /// The unsaved marker goes only if it was not already up and nothing else now differs from
-    /// what the controllers hold - a palette or a look changed from inside the editor is still a
-    /// change, and Cancel here is about the scene.
+    /// what the controllers hold - a palette changed from inside the editor is still a change, and
+    /// Cancel here is about the scene and the looks.
     /// </para>
     /// <para>
     /// Re-opening the scene redraws the photo from it, and with the lights following along puts
@@ -7086,7 +7095,7 @@ public sealed partial class MainViewModel : ViewModelBase
     /// </para>
     /// </remarks>
     private void PutTheSceneBack(
-        Segment segment, Scene scene, SceneEntry? entryBefore, bool wasUnsaved, bool wasEdited, bool wasListed)
+        Segment segment, Scene scene, SceneEntry? entryBefore, bool wasUnsaved, bool wasEdited, string[] listedBefore)
     {
         if (entryBefore is null)
         {
@@ -7100,10 +7109,8 @@ public sealed partial class MainViewModel : ViewModelBase
         OnSelectedSceneChanged(SelectedScene);
 
         SceneEdited = wasEdited;
-        if (!wasListed)
-        {
-            _editedScenes.Remove(scene.Id);
-        }
+        _editedScenes.Clear();
+        _editedScenes.UnionWith(listedBefore);
 
         if (!wasUnsaved && HasUnsavedChanges && UnsavedLines().Count == 0)
         {
@@ -7161,14 +7168,7 @@ public sealed partial class MainViewModel : ViewModelBase
             _suppressPush = false;
         }
 
-        // The look it is already wearing, so the picker opens on it rather than on "Pick a look"
-        // under a segment that plainly has one. Only read here; choosing one is what applies it.
-        SelectedLook = value is not null &&
-                       SelectedScene is { Scene: { } showing } &&
-                       showing.Segments.TryGetValue(value.Id, out SceneEntry? worn) &&
-                       worn.LookId is { } wearing
-            ? Looks.FirstOrDefault(row => string.Equals(row.Look.Id, wearing, StringComparison.Ordinal))
-            : null;
+        _choosingLook = false;
 
         RefreshSegmentPickers(value);
 
@@ -9569,6 +9569,15 @@ public sealed partial class MainViewModel : ViewModelBase
         if (scene is null)
         {
             return null;
+        }
+
+        // A scene that runs a playlist looks like what the playlist starts with.
+        if (scene.Playlists.FirstOrDefault() is { Key: { } runs, Value: { } list } &&
+            Project.FindPlaylist(list) is { } playlist)
+        {
+            return PlaylistPlan.On(Project, playlist, runs) is { Count: > 0 } steps
+                ? SwatchFor(steps[0].Scene.Name)
+                : null;
         }
 
         IBrush? plain = null;

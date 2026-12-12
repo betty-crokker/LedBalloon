@@ -85,13 +85,44 @@ public static class ScenePublisher
     /// The preset to store on one controller so that recalling it there puts this scene on that
     /// part of the house.
     /// </summary>
-    public static WledPreset BuildFor(LedBalloonProject project, Scene scene, string controllerKey)
+    /// <param name="presets">
+    /// The preset file it is going into, which says which slots a playlist's scenes are in. Without
+    /// it a scene that runs a playlist comes back as its first step, standing still.
+    /// </param>
+    public static WledPreset BuildFor(
+        LedBalloonProject project, Scene scene, string controllerKey, JsonObject? presets = null)
     {
         ArgumentNullException.ThrowIfNull(project);
         ArgumentNullException.ThrowIfNull(scene);
         ArgumentException.ThrowIfNullOrWhiteSpace(controllerKey);
 
         WledState state = SceneResolver.ResolveFor(project, scene, controllerKey);
+
+        if (PlaylistPlan.For(project, scene, controllerKey) is { } playlist)
+        {
+            // Its first scene is in here as well as the list, with the power: WLED does not move a
+            // playlist along on a controller that is off, so one started on a dark house would wait
+            // in the dark.
+            (state.On, state.Brightness) = StayOn(state);
+
+            return new WledPreset
+            {
+                Name = scene.Name,
+                On = true,
+                Brightness = state.Brightness,
+                Segments = state.Segments,
+                Playlist = presets is null
+                    ? null
+                    : PlaylistPlan.Build(
+                        project, playlist, controllerKey,
+                        step => SlotFor(presets, step), FindSlot(presets, TimedSwitch.OffName)),
+            };
+        }
+
+        if (state.On == false && project.Playlists.Any(p => p.Uses(scene.Id)))
+        {
+            (state.On, state.Brightness) = StayOn(state);
+        }
 
         return new WledPreset
         {
@@ -110,6 +141,36 @@ public static class ScenePublisher
             Transition = scene.Transition,
             Segments = state.Segments,
         };
+    }
+
+    /// <summary>
+    /// Says a dark controller as on with every segment off, rather than as off.
+    /// </summary>
+    /// <remarks>
+    /// The same darkness, and the only kind a playlist can get past: WLED stops counting while a
+    /// controller is off, so a step that switched it off would be the last one it ever showed.
+    /// </remarks>
+    private static (bool On, byte? Brightness) StayOn(WledState state)
+    {
+        if (state.On == false)
+        {
+            foreach (WledSegment segment in state.Segments ?? [])
+            {
+                segment.On = false;
+            }
+        }
+
+        return (true, state.Brightness);
+    }
+
+    /// <summary>The slot a scene is in, under its name or the one it was last published as.</summary>
+    public static int? SlotFor(JsonObject presets, Scene scene)
+    {
+        ArgumentNullException.ThrowIfNull(presets);
+        ArgumentNullException.ThrowIfNull(scene);
+
+        return FindSlot(presets, scene.Name) ??
+               (scene.PublishedAs is { Length: > 0 } was ? FindSlot(presets, was) : null);
     }
 
     /// <summary>

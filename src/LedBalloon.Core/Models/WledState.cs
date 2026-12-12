@@ -23,8 +23,14 @@ public sealed class WledState
     /// <summary>Preset to apply, or -1 when none is active.</summary>
     [JsonPropertyName("ps")] public int? Preset { get; set; }
 
-    /// <summary>Playlist to apply.</summary>
+    /// <summary>The slot of the playlist being played, or -1 when there is none.</summary>
     [JsonPropertyName("pl")] public int? Playlist { get; set; }
+
+    /// <summary>
+    /// A playlist to start, or an empty one to stop the one running. Only ever sent: a controller
+    /// reports the slot of the one it is playing, as <see cref="Playlist"/>.
+    /// </summary>
+    [JsonPropertyName("playlist")] public WledPlaylist? PlaylistToRun { get; set; }
 
     /// <summary>Index of the segment the UI treats as primary.</summary>
     [JsonPropertyName("mainseg")] public int? MainSegment { get; set; }
@@ -141,6 +147,7 @@ public sealed class WledState
         TransitionOnce = newer.TransitionOnce ?? TransitionOnce;
         Preset = newer.Preset ?? Preset;
         Playlist = newer.Playlist ?? Playlist;
+        PlaylistToRun = newer.PlaylistToRun ?? PlaylistToRun;
         MainSegment = newer.MainSegment ?? MainSegment;
         LiveOverride = newer.LiveOverride ?? LiveOverride;
         Nightlight = newer.Nightlight ?? Nightlight;

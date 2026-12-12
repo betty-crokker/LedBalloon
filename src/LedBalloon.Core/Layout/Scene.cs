@@ -50,12 +50,58 @@ public class Appearance
     [JsonPropertyName("leds")] public List<string>? Pixels { get; set; }
 
     /// <summary>
-    /// A sequence of colors repeated along the run, as hex, black for "dark here" - red, black,
-    /// green, black would light every other LED alternately red and green. Each color that is not
-    /// black is drawn with the effect and settings above, independently of the others, so with a
-    /// twinkling effect the bulbs come and go on their own while the order along the run holds.
+    /// Colors repeated along the run, as hex, each with <see cref="PatternGap"/> dark LEDs before it
+    /// and <see cref="PatternUse"/> lit ones. Each is drawn with the effect and settings above,
+    /// independently of the others, so with a twinkling effect the bulbs come and go on their own
+    /// while the order along the run holds. Black is dark as well.
     /// </summary>
     [JsonPropertyName("pattern")] public List<string>? Pattern { get; set; }
+
+    /// <summary>How many LEDs in a row each color of the pattern lights; null is 1.</summary>
+    [JsonPropertyName("patternUse")] public int? PatternUse { get; set; }
+
+    /// <summary>How many LEDs are left dark before each color of the pattern; null is none.</summary>
+    [JsonPropertyName("patternGap")] public int? PatternGap { get; set; }
+
+    /// <summary>Takes the pattern off, with the spacing that went with it.</summary>
+    public void ClearPattern()
+    {
+        Pattern = null;
+        PatternUse = null;
+        PatternGap = null;
+    }
+
+    /// <summary>
+    /// Says a pattern from before there was a gap to set - black, red, black, green - as colors with
+    /// a gap between them. It lights the same LEDs either way.
+    /// </summary>
+    /// <remarks>
+    /// Only one that has never had its spacing set, and only when every color has the same dark
+    /// stretch in front of it; anything else keeps its blacks in the list, where they are dark still.
+    /// </remarks>
+    public void TidyPattern()
+    {
+        if (Pattern is not { Count: > 0 } pattern || PatternUse is not null || PatternGap is not null)
+        {
+            return;
+        }
+
+        int gap = pattern.FindIndex(hex => !IsDark(hex));
+        PatternUse = 1;
+        PatternGap = 0;
+
+        if (gap < 1 || pattern.Count % (gap + 1) != 0 ||
+            pattern.Where((hex, i) => IsDark(hex) == (i % (gap + 1) == gap)).Any())
+        {
+            return;
+        }
+
+        Pattern = [.. pattern.Where(hex => !IsDark(hex))];
+        PatternGap = gap;
+    }
+
+    private static bool IsDark(string hex) =>
+        !RgbColor.TryParse(hex, out RgbColor color) || (color.R | color.G | color.B) == 0;
 
     /// <summary>
     /// The WLED segments this scene cuts the stretch into, in the order they are drawn - a later one
@@ -107,6 +153,8 @@ public class Appearance
         other.Check3 = Check3;
         other.Pixels = Pixels is null ? null : [.. Pixels];
         other.Pattern = Pattern is null ? null : [.. Pattern];
+        other.PatternUse = PatternUse;
+        other.PatternGap = PatternGap;
         other.Split = Split?.Select(segment => segment.Clone()).ToList();
     }
 
@@ -139,6 +187,8 @@ public class Appearance
             && Check3 == other.Check3
             && SamePixels(Pixels, other.Pixels)
             && SamePixels(Pattern, other.Pattern)
+            && (PatternUse ?? 1) == (other.PatternUse ?? 1)
+            && (PatternGap ?? 0) == (other.PatternGap ?? 0)
             && (Split is null || other.Split is null
                 ? Split is null && other.Split is null
                 : Split.Count == other.Split.Count &&
@@ -309,6 +359,14 @@ public sealed class Scene
     [JsonPropertyName("segments")] public Dictionary<string, SceneEntry> Segments { get; set; } = [];
 
     /// <summary>
+    /// The controllers that run a playlist in this scene, with its <see cref="Playlist.Id"/>. What
+    /// <see cref="Segments"/> says about a controller listed here is kept and not used, so going back
+    /// to showing effects finds them as they were.
+    /// </summary>
+    [JsonPropertyName("playlists")]
+    public Dictionary<string, string> Playlists { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Whether segments this scene says nothing about are switched off. True makes a scene a
     /// complete description of the house, which is usually what you want from something you can
     /// recall by name.
@@ -443,6 +501,7 @@ public sealed class Scene
             PublishedAs = PublishedAs,
             UnlistedSegmentsOff = UnlistedSegmentsOff,
             Published = new Dictionary<string, string>(Published, StringComparer.OrdinalIgnoreCase),
+            Playlists = new Dictionary<string, string>(Playlists, StringComparer.OrdinalIgnoreCase),
         };
 
         foreach ((string id, SceneEntry entry) in Segments)
@@ -467,6 +526,7 @@ public sealed class Scene
         Transition = source.Transition;
         UnlistedSegmentsOff = source.UnlistedSegmentsOff;
         Segments = source.Segments;
+        Playlists = source.Playlists;
     }
 
     public override string ToString() => Name;

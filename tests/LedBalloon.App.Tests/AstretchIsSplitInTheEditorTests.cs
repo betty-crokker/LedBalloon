@@ -1,5 +1,7 @@
 using Avalonia.Media;
+using LedBalloon.App.Controls;
 using LedBalloon.App.ViewModels;
+using LedBalloon.Core.Effects;
 using LedBalloon.Core;
 using LedBalloon.Core.Layout;
 using LedBalloon.Core.Models;
@@ -132,7 +134,7 @@ public class AstretchIsSplitInTheEditorTests(UiThreadFixture ui) : IDisposable
         MainViewModel app = await SceneAsync();
 
         Choose(app, ArrangementKind.Pattern);
-        Assert.Equal(8, Entry(app).Pattern!.Count);
+        Assert.Equal(4, Entry(app).Pattern!.Count);
 
         Choose(app, ArrangementKind.Split);
         Assert.Null(Entry(app).Pattern);
@@ -193,21 +195,38 @@ public class AstretchIsSplitInTheEditorTests(UiThreadFixture ui) : IDisposable
     {
         MainViewModel app = await SceneAsync();
         Choose(app, ArrangementKind.Split);
-        app.NameThisLookCommand.Execute(null);
+        await app.NewLookCommand.ExecuteAsync(null);
         Assert.Equal(2, app.Project.Looks.Single().Split!.Count);
 
+        app.EditsOwnSettings = true;
         Choose(app, ArrangementKind.Whole);
-        app.SelectedLook = app.Looks.Single();
-        app.ApplyLookCommand.Execute(null);
+        app.EditsNamedLook = true;
+        app.SegmentLook = app.Looks.Single();
 
         Assert.Equal(app.Project.Looks.Single().Id, Entry(app).LookId);
         Assert.Equal(2, app.SplitRows.Count);
 
-        // Changed here, so no longer the look - and the look is left as it was.
         app.SplitFirst = 5;
-        Assert.Null(Entry(app).LookId);
-        Assert.Equal(1, app.Project.Looks.Single().Split![0].First);
+        Assert.Equal(app.Project.Looks.Single().Id, Entry(app).LookId);
+        Assert.Equal(5, app.Project.Looks.Single().Split![0].First);
     });
+
+    /// <summary>The stretch's own first color was black under the pattern, and so was the picture.</summary>
+    [Fact]
+    public void An_effects_picture_is_drawn_in_the_patterns_colors()
+    {
+        var dark = new WledSegment { Id = 0, Palette = 2, Intensity = 140, Colors = [[0, 0, 0]] };
+        var timing = new ControllerTiming(23, 2);
+
+        if (EffectThumbnail.Pixels(0, ["Solid"], dark, null, timing, new Appearance { Pattern = ["#FF0000", "#0000FF"], PatternUse = 1, PatternGap = 1 }) is not { } drawn)
+        {
+            return;
+        }
+
+        Assert.Equal(
+            [unchecked((int)0xFF0000FF), unchecked((int)0xFF101116), unchecked((int)0xFFFF0000)],
+            drawn.Distinct().Order());
+    }
 
     private static SceneEntry Entry(MainViewModel app) => app.SelectedScene!.Scene!.Segments["roof"];
 

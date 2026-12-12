@@ -41,6 +41,8 @@ namespace LedBalloon.Core.Json;
 [JsonSerializable(typeof(Scene))]
 [JsonSerializable(typeof(SceneEntry))]
 [JsonSerializable(typeof(SplitSegment))]
+[JsonSerializable(typeof(Playlist))]
+[JsonSerializable(typeof(PlaylistStep))]
 public sealed partial class WledJson : JsonSerializerContext
 {
     private static JsonSerializerOptions? _pretty;

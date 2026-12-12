@@ -44,8 +44,12 @@ public sealed class LedBalloonProject
     /// house number from 1000 up. An older build would send that number to a controller as it is,
     /// which means nothing there, and would drop the palettes when it wrote the file back.
     /// </para>
+    /// <para>
+    /// 5 adds playlists. An older build would drop them, and write the scenes that run one back to
+    /// the controllers as still pictures.
+    /// </para>
     /// </summary>
-    public const int CurrentSchema = 4;
+    public const int CurrentSchema = 5;
 
     /// <summary>The first schema that mirrors rather than slices.</summary>
     public const int MirroredSchema = 2;
@@ -95,6 +99,9 @@ public sealed class LedBalloonProject
 
     /// <summary>Named appearances for the whole house.</summary>
     [JsonPropertyName("scenes")] public List<Scene> Scenes { get; set; } = [];
+
+    /// <summary>Scenes shown one after another, for a scene to have a controller run.</summary>
+    [JsonPropertyName("playlists")] public List<Playlist> Playlists { get; set; } = [];
 
     /// <summary>
     /// The house's own palettes, the same on every controller. See <see cref="HousePalette"/>.
@@ -167,6 +174,20 @@ public sealed class LedBalloonProject
     /// <summary>The scene with this id, or null.</summary>
     public Scene? FindScene(string? id) =>
         id is null ? null : Scenes.FirstOrDefault(s => string.Equals(s.Id, id, StringComparison.Ordinal));
+
+    /// <summary>The playlist with this id, or null.</summary>
+    public Playlist? FindPlaylist(string? id) =>
+        id is null ? null : Playlists.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.Ordinal));
+
+    /// <summary>True when a scene has anything to say about a controller.</summary>
+    public bool Covers(Scene scene, string controllerKey)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+
+        return PlaylistPlan.For(this, scene, controllerKey) is { } playlist
+            ? PlaylistPlan.On(this, playlist, controllerKey).Count > 0
+            : scene.Mentions(SegmentsOn(controllerKey).Select(segment => segment.Id));
+    }
 
     /// <summary>
     /// What a segment actually wears: the named look this entry points at, or the entry itself when

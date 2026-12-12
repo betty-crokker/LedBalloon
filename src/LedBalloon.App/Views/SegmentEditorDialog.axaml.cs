@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using LedBalloon.App.ViewModels;
@@ -45,6 +46,9 @@ public partial class SegmentEditorDialog : Window
         dialog.Width = Math.Clamp(owner.Bounds.Width - 100, dialog.MinWidth, 1500);
         dialog.Height = Math.Clamp(owner.Bounds.Height - 40, dialog.MinHeight, 1000);
 
+        // Centered on a window near the bottom of the screen, OK and Cancel went off it.
+        dialog.Opened += (_, _) => dialog.KeepOnScreen();
+
         // Owned by this window rather than by the main one, so the picker sits over the editor it
         // belongs to instead of behind it. Taken back afterwards: a swatch cannot be clicked once
         // this has closed, and a stale owner would be a window parented to something that is gone.
@@ -68,6 +72,34 @@ public partial class SegmentEditorDialog : Window
         }
 
         return dialog._kept;
+    }
+
+    /// <summary>Moves the window, and shrinks it if it has to, so that all of it is on its screen.</summary>
+    private void KeepOnScreen()
+    {
+        if ((Screens.ScreenFromWindow(this) ?? Screens.Primary) is not { } screen)
+        {
+            return;
+        }
+
+        PixelRect room = screen.WorkingArea;
+        Size frame = FrameSize ?? Bounds.Size;
+        Size border = frame - Bounds.Size;
+
+        double width = Math.Min(frame.Width, room.Width / screen.Scaling);
+        double height = Math.Min(frame.Height, room.Height / screen.Scaling);
+
+        if (width < frame.Width || height < frame.Height)
+        {
+            MinWidth = Math.Min(MinWidth, width - border.Width);
+            MinHeight = Math.Min(MinHeight, height - border.Height);
+            Width = width - border.Width;
+            Height = height - border.Height;
+        }
+
+        Position = new PixelPoint(
+            Math.Clamp(Position.X, room.X, Math.Max(room.X, room.Right - (int)Math.Ceiling(width * screen.Scaling))),
+            Math.Clamp(Position.Y, room.Y, Math.Max(room.Y, room.Bottom - (int)Math.Ceiling(height * screen.Scaling))));
     }
 
     /// <summary>Opens the grid of effects on whatever this segment is running.</summary>

@@ -64,6 +64,10 @@
         <TextBlock Classes="meaning" Margin="0,6,0,0"
                    Text="The main screen is where scenes are made. Whatever the house is showing is the scene you are working on, and clicking a stretch changes that stretch within it." />
 
+        <TextBlock Classes="term" Text="Playlist" />
+        <TextBlock Classes="meaning"
+                   Text="Scenes shown one after another, each for as long as you say. In a scene, each controller either shows its own effects or runs a playlist. The controllers play it, so it keeps going with the app closed." />
+
         <TextBlock Classes="term" Text="Preset" />
         <TextBlock Classes="meaning"
                    Text="What WLED calls its own saved states. A scene becomes a preset on each controller when it is saved, which is how the timers can reach it. Presets made in the WLED app can be recalled here but not edited, because they store raw LED numbers rather than the stretches you have named." />

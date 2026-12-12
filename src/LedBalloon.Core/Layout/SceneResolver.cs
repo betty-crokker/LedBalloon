@@ -41,6 +41,14 @@ public static class SceneResolver
         ArgumentNullException.ThrowIfNull(project);
         ArgumentNullException.ThrowIfNull(scene);
 
+        // A controller running a playlist starts on its first scene.
+        if (PlaylistPlan.For(project, scene, controllerKey) is { } playlist)
+        {
+            return PlaylistPlan.On(project, playlist, controllerKey) is { Count: > 0 } entries
+                ? ResolveFor(project, entries[0].Scene, controllerKey)
+                : new WledState { Segments = [] };
+        }
+
         // Silence about every segment on a controller is silence about its brightness too.
         // Brightness is one value for the whole box, so sending it to a controller this scene
         // leaves alone would dim or raise segments it has just promised to keep out of - which is
@@ -124,9 +132,22 @@ public static class SceneResolver
         return state;
     }
 
-    /// <summary>The longest repeating pattern a run can have.</summary>
-    /// <remarks>WLED's spacing is a byte, but nobody is writing out a pattern of two hundred.</remarks>
-    public const int MaxPatternLength = 32;
+    /// <summary>The most colors a repeating pattern can have: each is a segment, and WLED holds 32.</summary>
+    public const int MaxPatternColors = 32;
+
+    /// <summary>The widest gap a pattern of this many colors, each this many LEDs, can have.</summary>
+    /// <remarks>
+    /// Each color's segment skips from one of its groups to the next over all the others, and WLED
+    /// keeps that number in a byte.
+    /// </remarks>
+    public static int WidestPatternGap(int colors, int use) =>
+        Math.Max((SplitGeometry.MostInARow - ((colors - 1) * use)) / Math.Max(colors, 1), 0);
+
+    /// <summary>The most LEDs each color can have, with this many colors this far apart.</summary>
+    public static int WidestPatternUse(int colors, int gap) =>
+        colors < 2
+            ? SplitGeometry.MostInARow
+            : Math.Max((SplitGeometry.MostInARow - (colors * gap)) / (colors - 1), 1);
 
     /// <summary>WLED's built-in "* Color 1" palette: the segment's first color, and nothing else.</summary>
     /// <remarks>Built-in palette numbers are fixed in the firmware, the same on every controller.</remarks>
@@ -246,9 +267,11 @@ public static class SceneResolver
 
     private static IEnumerable<SplitSegment> PatternSegments(Appearance look, List<string> pattern)
     {
-        int period = Math.Min(pattern.Count, MaxPatternLength);
+        int colors = Math.Min(pattern.Count, MaxPatternColors);
+        int use = Math.Clamp(look.PatternUse ?? 1, 1, WidestPatternUse(colors, 0));
+        int gap = Math.Clamp(look.PatternGap ?? 0, 0, WidestPatternGap(colors, use));
 
-        for (int k = 0; k < period; k++)
+        for (int k = 0; k < colors; k++)
         {
             if (!RgbColor.TryParse(pattern[k], out RgbColor color) || IsBlack(color))
             {
@@ -257,10 +280,11 @@ public static class SceneResolver
 
             var part = new SplitSegment();
             look.CopyTo(part);
-            part.Pattern = null;
+            part.ClearPattern();
             part.Pixels = null;
-            part.First = k + 1;
-            part.Skip = period - 1;
+            part.First = (k * (gap + use)) + gap + 1;
+            part.Use = use;
+            part.Skip = (colors * (gap + use)) - use;
             part.Primary = color;
 
             // Always "* Color 1", whatever the scene says: the layer's color reaches the effect as
@@ -416,6 +440,11 @@ public static class SceneResolver
     {
         ArgumentNullException.ThrowIfNull(project);
         ArgumentNullException.ThrowIfNull(scene);
+
+        if (PlaylistPlan.For(project, scene, controllerKey) is not null)
+        {
+            return 0;
+        }
 
         return project.SegmentsOn(controllerKey).Sum(run =>
             scene.Segments.TryGetValue(run.Id, out SceneEntry? entry) &&

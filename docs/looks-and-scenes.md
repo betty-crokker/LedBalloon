@@ -103,7 +103,9 @@ corrections. No LED indices appear anywhere in a look or a scene.
 Editing a named look reaches backwards into every scene using it. That is the entire point —
 "Under stairs warm white" is defined once, and when it turns out too orange you fix it in one place
 and Stairs white, Twinkle both and Winter both all follow. It is also the one thing people are
-surprised by, so the editor has to say **"used in 3 scenes"** while you are changing it.
+surprised by, so the stretch editor makes it a choice at the top - **this stretch only**, or **a named
+look, shared** - and while a look is being edited it names what else changes with it. Editing a stretch
+that wears a look edits the look; it never quietly stops wearing it.
 
 ## Publishing, which the user does not do
 
@@ -356,8 +358,37 @@ reference resolves to nothing, which would take those runs dark, and nobody dele
 dangling some other way. And renaming is carried by `Scene.PublishedAs` rather than by a delete and
 a re-publish, so the new name lands in the slot the old one holds and the timers follow it.
 
+## Playlists
+
+A playlist is scenes shown one after another. It is kept once, in the project, and a scene says which
+controllers run it (`Scene.Playlists`, controller to playlist). Saving writes it as a WLED playlist
+inside that scene's own preset, so it takes no slot of its own and everything that can show a scene -
+a timer, the boot setting, the wall button - can start one. What each controller is given is worked
+out by `PlaylistPlan`. Reading the WLED 0.15.3 source settled the rest; none of it has been watched on
+the house yet.
+
+- **Slots differ per controller**, so each gets its own list, and scenes that run a playlist are
+  published after the scenes it names.
+- **Every controller gets the same times.** A scene that leaves a controller out becomes a repeat of
+  the one before it there, so the controllers still change together.
+- **A controller that is off stops its playlist.** WLED does not move one along at brightness 0. So a
+  dark scene used in a playlist is published as on with every segment off.
+- **The app does the shuffling**, seeded by the playlist. WLED's own shuffle is random on each
+  controller, which would show a different scene on each. The order is written out for as many rounds
+  as fit in the hundred entries WLED allows.
+- **A scene that runs a playlist cannot be in one.** WLED plays one at a time and would not come back.
+- **Showing another scene stops the playlist outright**, because WLED only stops one by itself when
+  it is sent an effect, and a scene that just switches segments off sends none.
+- **A running playlist is not reread.** Saving a change to one that is playing starts it again.
+- **The project's schema is 5**, so a copy of the app from before playlists refuses the file rather
+  than dropping them from it.
+
+Playlists made in the WLED app are left alone.
+
 ## Still open
 
+- **Playlists have not been run on real controllers.** Whether two controllers stay together over an
+  evening is the thing to measure: each keeps its own time once started.
 - **Drift is not detected.** The note says the project's scene wins and republishing overwrites,
   and that this is worth saying the first time it happens. Publishing compares against the stored
   JSON, so it knows when the box disagrees -- but it republishes silently rather than saying so.

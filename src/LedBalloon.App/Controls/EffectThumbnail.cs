@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using LedBalloon.Core;
 using LedBalloon.Core.Effects;
+using LedBalloon.Core.Layout;
 using LedBalloon.Core.Models;
 
 namespace LedBalloon.App.Controls;
@@ -61,16 +63,21 @@ public static class EffectThumbnail
     /// The segment's own palette, colors and sliders, so the row shows what picking this effect
     /// would actually do here rather than what it does with somebody else's colors.
     /// </param>
+    /// <param name="pattern">
+    /// The colors it repeats, when it repeats any: those are its colors then, and its own first slot
+    /// is whatever was last left in it. That was black, and so was every stamp in the list.
+    /// </param>
     public static WriteableBitmap? For(
         int effect,
         IReadOnlyList<string>? names,
         WledSegment like,
         WledPalette? palette,
-        ControllerTiming timing)
+        ControllerTiming timing,
+        Appearance? pattern = null)
     {
         ArgumentNullException.ThrowIfNull(like);
 
-        if (!_drawable || Pixels(effect, names, like, palette, timing) is not { } rows)
+        if (!_drawable || Pixels(effect, names, like, palette, timing, pattern) is not { } rows)
         {
             return null;
         }
@@ -109,7 +116,8 @@ public static class EffectThumbnail
         IReadOnlyList<string>? names,
         WledSegment like,
         WledPalette? palette,
-        ControllerTiming timing)
+        ControllerTiming timing,
+        Appearance? pattern = null)
     {
         ArgumentNullException.ThrowIfNull(like);
 
@@ -128,6 +136,22 @@ public static class EffectThumbnail
             Intensity = like.Intensity,
             Colors = like.Colors,
         };
+
+        if (pattern is { Pattern.Count: > 0 })
+        {
+            var run = new Segment { Count = Leds };
+            var look = new Appearance
+            {
+                Effect = effect, Speed = DefaultSpeed, Intensity = like.Intensity,
+                Pattern = pattern.Pattern, PatternUse = pattern.PatternUse, PatternGap = pattern.PatternGap,
+            };
+
+            wled.Layers =
+            [
+                .. SceneResolver.Layered(run, look)
+                    .Select(layer => new SegmentLayer(SplitGeometry.Covers(run, layer), layer)),
+            ];
+        }
 
         EffectSimulation? Start() => EffectLibrary.Simulate(
             wled, Leds, names, palette, timing.IntervalMilliseconds, timing.FrameTimeMilliseconds);
@@ -192,8 +216,6 @@ public static class EffectThumbnail
     private static int[] Rows(EffectSimulation sim, int step)
     {
         var rows = new int[Width * Height];
-        double span = 1d / Width;
-
         for (int row = Height - 1; row >= 0; row--)
         {
             // Advanced between rows, so the stamp shows motion rather than one instant eighteen
@@ -201,29 +223,12 @@ public static class EffectThumbnail
             sim.Advance(step);
 
             RgbColor[] pixels = sim.Segment.Pixels;
-            int last = pixels.Length - 1;
 
             for (int column = 0; column < Width; column++)
             {
-                double t = (column + 0.5) * span;
-
-                int from = Math.Clamp((int)((t - (span / 2)) * last), 0, last);
-                int to = Math.Clamp((int)Math.Ceiling((t + (span / 2)) * last), from, last);
-
-                int r = 0, g = 0, b = 0;
-                for (int i = from; i <= to; i++)
-                {
-                    RgbColor pixel = sim.Segment.AsWired(i);
-
-                    r += pixel.R;
-                    g += pixel.G;
-                    b += pixel.B;
-                }
-
-                int count = to - from + 1;
-                r /= count;
-                g /= count;
-                b /= count;
+                // One LED, not a blend with the next: in a pattern the next one is usually dark.
+                RgbColor pixel = sim.Segment.AsWired(column * pixels.Length / Width);
+                (int r, int g, int b) = (pixel.R, pixel.G, pixel.B);
 
                 rows[(row * Width) + column] = r + g + b == 0
                     ? unchecked((int)Unlit)

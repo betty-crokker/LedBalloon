@@ -270,6 +270,17 @@
               </StackPanel>
             </Button>
 
+            <!-- E8FD is "Bulleted List". -->
+            <Button DockPanel.Dock="Right" Margin="0,0,8,0"
+                    AutomationProperties.AutomationId="OpenPlaylists"
+                    Command="{Binding OpenPlaylistsCommand}">
+              <StackPanel Orientation="Horizontal" Spacing="7">
+                <TextBlock Text="&#xE8FD;" FontSize="14" VerticalAlignment="Center"
+                           FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
+                <TextBlock Text="Playlists" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+
 
             <!-- Which lights, said out loud. It was "On"/"Off" beside nothing, and a switch with no
                  subject is a switch you have to press to find out about. No brightness beside it:
@@ -463,12 +474,69 @@
                       <Slider Grid.Column="1" Minimum="0" Maximum="255"
                        AutomationProperties.AutomationId="ControllerBrightness"
                               ToolTip.Tip="Brightness of everything on this controller"
+                              IsVisible="{Binding !RunsPlaylist}"
                               IsEnabled="{Binding SetByTheScene}"
                               Value="{Binding Brightness, Mode=TwoWay}" />
                       <!-- As a proportion: 15% says why the photo looks the way it does. -->
                       <TextBlock Grid.Column="2" Classes="hint" TextAlignment="Right"
-                                 VerticalAlignment="Center" Text="{Binding Percent}" />
+                                 VerticalAlignment="Center" Text="{Binding Percent}"
+                                 IsVisible="{Binding !RunsPlaylist}" />
+                      <TextBlock Grid.Column="1" Grid.ColumnSpan="2" Classes="hint" VerticalAlignment="Center"
+                                 Text="brightness comes from each scene in the playlist"
+                                 IsVisible="{Binding RunsPlaylist}" />
                     </Grid>
+
+                    <!-- What the controller does in this scene: one of two things, never both. -->
+                    <ContentControl Content="{Binding Runs}"
+                                    IsVisible="{Binding Runs, Converter={x:Static ObjectConverters.IsNotNull}}">
+                      <ContentControl.ContentTemplate>
+                        <DataTemplate x:DataType="vm:ControllerPlaylist">
+                          <StackPanel Spacing="4" Margin="0,0,0,4">
+                            <StackPanel Orientation="Horizontal" Spacing="16">
+                              <RadioButton Content="Show these effects" IsChecked="{Binding ShowsEffects}"
+                                           AutomationProperties.AutomationId="ControllerShowsEffects" />
+                              <RadioButton Content="Run a playlist" IsChecked="{Binding RunsPlaylist}"
+                                           IsEnabled="{Binding CanRun}"
+                                           ToolTip.ShowOnDisabled="True" ToolTip.Tip="{Binding WhyNot}"
+                                           AutomationProperties.AutomationId="ControllerRunsPlaylist" />
+                              <ComboBox ItemsSource="{Binding Offered}" SelectedItem="{Binding Running}"
+                                        Width="190" IsVisible="{Binding RunsPlaylist}"
+                                        AutomationProperties.Name="Playlist"
+                                        AutomationProperties.AutomationId="ControllerPlaylist" />
+                              <Button Classes="icon" Command="{Binding EditCommand}"
+                                      IsVisible="{Binding RunsPlaylist}" VerticalAlignment="Center"
+                                      ToolTip.Tip="Change this playlist"
+                                      AutomationProperties.Name="Change this playlist">
+                                <TextBlock Text="&#x270E;" />
+                              </Button>
+                            </StackPanel>
+
+                            <ItemsControl ItemsSource="{Binding Steps}">
+                              <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:PlaylistLine">
+                                  <Grid ColumnDefinitions="24,44,*,Auto" MinHeight="26">
+                                    <TextBlock Classes="hint" Text="{Binding Number}" VerticalAlignment="Center" />
+                                    <Border Grid.Column="1" Width="34" Height="14" CornerRadius="3"
+                                            HorizontalAlignment="Left" VerticalAlignment="Center"
+                                            Background="{Binding Swatch}"
+                                            BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1"
+                                            IsVisible="{Binding Swatch, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                                    <TextBlock Grid.Column="2" Text="{Binding Name}" FontSize="12"
+                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="3" Classes="hint" Text="{Binding Time}"
+                                               VerticalAlignment="Center" />
+                                  </Grid>
+                                </DataTemplate>
+                              </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <TextBlock FontSize="12" TextWrapping="Wrap" Foreground="#C9821B"
+                                       Text="{Binding Note}"
+                                       IsVisible="{Binding Note, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                          </StackPanel>
+                        </DataTemplate>
+                      </ContentControl.ContentTemplate>
+                    </ContentControl>
 
                     <!-- The one promise on this screen the hardware cannot keep. Nothing fixes it,
                          so it is said rather than hidden. -->

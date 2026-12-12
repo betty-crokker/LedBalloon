@@ -62,7 +62,7 @@ public sealed partial class MainViewModel
     [
         new(ArrangementKind.Whole, "One effect along the whole stretch", string.Empty),
         new(ArrangementKind.Pattern, "A repeating pattern of colors",
-            "A short list of colors repeated along the stretch, all on the same effect."),
+            "A shortcut: choose the colors and the spacing, and the app makes one WLED segment for each color."),
         new(ArrangementKind.OwnColors, "Each LED its own color",
             "Pick a color for each LED, numbered from the start of the stretch. Nothing moves: no effect, palette or speed."),
         new(ArrangementKind.Split, "Split into segments",
@@ -305,7 +305,7 @@ public sealed partial class MainViewModel
                     return part;
                 }),
             ];
-            entry.Pattern = null;
+            entry.ClearPattern();
             entry.Pixels = null;
 
             // Said by the segments from here on.
@@ -313,12 +313,12 @@ public sealed partial class MainViewModel
         });
     }
 
-    private static SplitSegment WholeAsOne(SceneEntry entry)
+    private static SplitSegment WholeAsOne(Appearance entry)
     {
         var one = new SplitSegment();
         entry.CopyTo(one);
         one.On = null;
-        one.Pattern = null;
+        one.ClearPattern();
         one.Pixels = null;
         one.Split = null;
         return one;
@@ -508,14 +508,8 @@ public sealed partial class MainViewModel
     /// Folds an edit from the editor's ordinary controls into the segment it was made on. An edit
     /// from anywhere else is about the stretch, so it reaches all of them.
     /// </summary>
-    private void AbsorbIntoSplit(SceneEntry entry, Segment run, WledSegment touched)
+    private void AbsorbIntoSplit(Appearance entry, Segment run, WledSegment touched)
     {
-        if (entry.LookId is not null)
-        {
-            Project.Wearing(entry).CopyTo(entry);
-            entry.LookId = null;
-        }
-
         List<SplitSegment> split = entry.Split!;
 
         // On and off are the stretch's, whichever segment is open.

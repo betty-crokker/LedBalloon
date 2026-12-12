@@ -1,6 +1,5 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:conv="using:Avalonia.Data.Converters"
         xmlns:vm="using:LedBalloon.App.ViewModels"
         xmlns:ctrl="using:LedBalloon.App.Controls"
         x:Class="LedBalloon.App.Views.SegmentEditorDialog"
@@ -101,9 +100,43 @@
                scene, and the title is the first thing that can say so. -->
           <TextBlock Classes="panelTitle" Text="{Binding SegmentEditorTitle}"
                      TextTrimming="CharacterEllipsis" />
-          <TextBlock Classes="hint" Text="Changing any of these changes this scene." />
         </StackPanel>
       </DockPanel>
+
+      <!-- What is being edited, before anything that edits it: this stretch alone, or a look that
+           others wear too. Everything below belongs to whichever is chosen. -->
+      <StackPanel DockPanel.Dock="Top" Margin="0,0,0,14" Spacing="2"
+                  IsVisible="{Binding SegmentCanWearLook}">
+        <WrapPanel Orientation="Horizontal">
+          <RadioButton Content="This stretch only" GroupName="EditMode" Margin="0,0,20,0"
+                       VerticalAlignment="Center"
+                       AutomationProperties.AutomationId="EditsOwnSettings"
+                       IsChecked="{Binding EditsOwnSettings, Mode=TwoWay}" />
+          <RadioButton Content="A named look, shared" GroupName="EditMode" Margin="0,0,14,0"
+                       VerticalAlignment="Center"
+                       AutomationProperties.AutomationId="EditsNamedLook"
+                       IsChecked="{Binding EditsNamedLook, Mode=TwoWay}" />
+          <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding EditsNamedLook}">
+            <ComboBox ItemsSource="{Binding Looks}" Width="220"
+                      AutomationProperties.AutomationId="LookList"
+                      SelectedItem="{Binding SegmentLook, Mode=TwoWay}"
+                      DisplayMemberBinding="{Binding Name}"
+                      IsVisible="{Binding HasLooks}"
+                      PlaceholderText="Choose a look" />
+            <Button Content="New look..." Command="{Binding NewLookCommand}"
+                    VerticalAlignment="Center"
+                    AutomationProperties.AutomationId="LookNew" />
+            <Button Content="Rename" Command="{Binding RenameLookCommand}"
+                    VerticalAlignment="Center" IsVisible="{Binding HasSegmentLook}"
+                    AutomationProperties.AutomationId="LookRename" />
+            <Button Content="Delete" Command="{Binding DeleteLookCommand}"
+                    VerticalAlignment="Center" IsVisible="{Binding HasSegmentLook}"
+                    AutomationProperties.AutomationId="LookDelete" />
+          </StackPanel>
+        </WrapPanel>
+        <TextBlock Classes="hint" Text="{Binding EditReach}"
+                   AutomationProperties.AutomationId="EditReach" />
+      </StackPanel>
 
       <!-- The stretch straightened out, as it is this instant, and under it each of the segments it
            is split into: its own LEDs where they fall along the stretch, the rest left blank. All of
@@ -185,7 +218,7 @@
       </StackPanel>
 
       <!-- Which LEDs on the left, what they show on the right. -->
-      <Grid ColumnDefinitions="5*,28,6*">
+      <Grid ColumnDefinitions="5*,28,6*" IsEnabled="{Binding SettingsCanChange}">
       <ScrollViewer Grid.Column="0" HorizontalScrollBarVisibility="Disabled">
         <StackPanel Spacing="4" Margin="0,0,12,0">
 
@@ -226,7 +259,7 @@
             </ItemsControl.ItemTemplate>
           </ItemsControl>
 
-          <!-- A sequence of colors repeated along the run, black for dark, each color drawn with the
+          <!-- Colors repeated along the run with a dark gap between, each color drawn with the
                effect on its own bulbs. On the controller each color is a spaced segment of its own
                over the run, so they twinkle independently while the order holds. -->
           <StackPanel IsVisible="{Binding SegmentPattern}" Spacing="4" Margin="0,0,0,6">
@@ -252,11 +285,28 @@
               </ItemsControl.ItemTemplate>
             </ItemsControl>
             <StackPanel Orientation="Horizontal" Spacing="8">
-              <Button Content="Add a step" Command="{Binding AddPatternStepCommand}"
-                      AutomationProperties.AutomationId="AddPatternStep" />
-              <Button Content="Remove the last step" Command="{Binding RemovePatternStepCommand}"
-                      AutomationProperties.AutomationId="RemovePatternStep" />
+              <Button Content="Add a color" Command="{Binding AddPatternColorCommand}"
+                      IsEnabled="{Binding CanAddPatternColor}"
+                      AutomationProperties.AutomationId="AddPatternColor" />
+              <Button Content="Remove the last color" Command="{Binding RemovePatternColorCommand}"
+                      IsEnabled="{Binding CanRemovePatternColor}"
+                      AutomationProperties.AutomationId="RemovePatternColor" />
             </StackPanel>
+            <Grid ColumnDefinitions="Auto,12,120,*" RowDefinitions="Auto,8,Auto" Margin="0,8,0,4">
+              <TextBlock Classes="field" Text="LEDs of each color" />
+              <NumericUpDown Grid.Column="2" Value="{Binding PatternUse}" Minimum="1"
+                             Maximum="{Binding PatternUseLimit}" Increment="1" FormatString="0"
+                             AutomationProperties.AutomationId="PatternUse" />
+              <TextBlock Classes="field" Grid.Row="2" Text="Dark LEDs between" />
+              <NumericUpDown Grid.Row="2" Grid.Column="2" Value="{Binding PatternGap}" Minimum="0"
+                             Maximum="{Binding PatternGapLimit}" Increment="1" FormatString="0"
+                             AutomationProperties.AutomationId="PatternGap" />
+            </Grid>
+            <TextBlock Classes="hint" TextWrapping="Wrap" Foreground="#C9821B"
+                       Opacity="1" FontWeight="SemiBold"
+                       AutomationProperties.AutomationId="SegmentPatternWarning"
+                       Text="{Binding SegmentPatternWarning}"
+                       IsVisible="{Binding HasSegmentPatternWarning}" />
             <TextBlock Classes="hint" FontStyle="Italic" TextWrapping="Wrap"
                        Text="{Binding SegmentPatternSummary}" />
           </StackPanel>
@@ -322,44 +372,6 @@
                       AutomationProperties.AutomationId="SplitBrightness"
                       Value="{Binding SplitBrightness, Mode=TwoWay}" />
             </DockPanel>
-          </StackPanel>
-
-          <!-- Naming is a promotion, not a requirement: most segments in most scenes are one-offs.
-               It is in here because a look is one segment's appearance, and the segment it is taken
-               from is the one this dialog is open on. -->
-          <TextBlock Classes="heading" Text="Looks" />
-
-          <TextBlock Classes="hint"
-                     Text="A look is a named way for one stretch to look — its effect, palette, speed and colors, written down once. Use it on as many stretches and in as many scenes as you like; change it here and all of them follow." />
-
-          <!-- Dead until there is something in it. An empty picker that still invites a click
-               says there is a list behind it and that you have failed to open it. -->
-          <ComboBox ItemsSource="{Binding Looks}"
-                    AutomationProperties.AutomationId="LookList"
-                    SelectedItem="{Binding SelectedLook}"
-                    DisplayMemberBinding="{Binding Name}"
-                    IsEnabled="{Binding HasLooks}"
-                    PlaceholderText="Pick a look"
-                    HorizontalAlignment="Stretch"
-                    Margin="0,6,0,6" />
-
-          <Button Classes="block" Content="Write this stretch down as a look"
-                  Command="{Binding NameThisLookCommand}" />
-
-          <StackPanel Spacing="8" Margin="0,8,0,0"
-                      IsVisible="{Binding SelectedLook, Converter={x:Static conv:ObjectConverters.IsNotNull}}">
-
-            <!-- The reach is the point and also the surprise, so it is said while the look is being
-                 changed rather than afterwards. -->
-            <TextBlock Classes="hint" Text="{Binding SelectedLook.Reach}" />
-
-            <StackPanel Orientation="Horizontal" Spacing="8">
-              <Button Content="Put it on this stretch" Command="{Binding ApplyLookCommand}" />
-              <Button Content="Take it from this stretch" Command="{Binding UpdateLookCommand}" />
-              <Button Content="Rename" AutomationProperties.AutomationId="LookRename"
-                      Command="{Binding RenameLookCommand}" />
-              <Button Content="Remove" Command="{Binding DeleteLookCommand}" />
-            </StackPanel>
           </StackPanel>
 
         </StackPanel>

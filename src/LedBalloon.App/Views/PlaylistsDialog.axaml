@@ -1,0 +1,171 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:LedBalloon.App.ViewModels"
+        x:Class="LedBalloon.App.Views.PlaylistsDialog"
+        x:DataType="vm:PlaylistsViewModel"
+        Icon="/Assets/ledballoon.ico"
+        Title="Playlists"
+        Width="800" Height="600" MinWidth="700" MinHeight="460"
+        WindowStartupLocation="CenterOwner">
+
+  <DockPanel Margin="16">
+
+    <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,12">
+      <TextBlock Text="Playlists" FontWeight="SemiBold" FontSize="16" />
+      <TextBlock Classes="hint" TextWrapping="Wrap"
+                 Text="Scenes shown one after another. The controllers play them, so they keep going with the app closed. To use one, set a controller to run it in a scene." />
+    </StackPanel>
+
+    <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0"
+                  VerticalAlignment="Center">
+        <Button Content="Cancel" Click="OnCancel" IsCancel="True" />
+        <Button Content="OK" Click="OnOk" IsDefault="True" AutomationProperties.AutomationId="PlaylistsOk" />
+      </StackPanel>
+      <TextBlock TextWrapping="Wrap" Foreground="#C9821B" VerticalAlignment="Center"
+                 AutomationProperties.AutomationId="PlaylistsProblem"
+                 Text="{Binding Problem}" />
+    </DockPanel>
+
+    <DockPanel DockPanel.Dock="Left" Width="190" Margin="0,0,16,0">
+      <Grid DockPanel.Dock="Bottom" ColumnDefinitions="*,Auto" Margin="0,8,0,0">
+        <Button Content="New playlist" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                AutomationProperties.AutomationId="NewPlaylist"
+                IsEnabled="{Binding HasScenes}"
+                Command="{Binding NewPlaylistCommand}" />
+        <Button Grid.Column="1" Margin="6,0,0,0" Padding="8,4" VerticalAlignment="Stretch"
+                ToolTip.Tip="Remove this playlist"
+                AutomationProperties.Name="Remove this playlist"
+                AutomationProperties.AutomationId="RemovePlaylist"
+                IsVisible="{Binding HasSelected}"
+                Command="{Binding RemovePlaylistCommand}">
+          <TextBlock Text="&#xE74D;" FontSize="13" VerticalAlignment="Center"
+                     FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
+        </Button>
+      </Grid>
+      <ListBox ItemsSource="{Binding Playlists}" SelectedItem="{Binding Selected}"
+               AutomationProperties.AutomationId="PlaylistList">
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:PlaylistDraft">
+            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </DockPanel>
+
+    <Panel>
+      <TextBlock Classes="hint" TextWrapping="Wrap" VerticalAlignment="Center" HorizontalAlignment="Center"
+                 Text="Make a scene first. A playlist is a list of them."
+                 IsVisible="{Binding !HasScenes}" />
+
+      <ScrollViewer IsVisible="{Binding HasSelected}">
+        <StackPanel Spacing="12" DataContext="{Binding Selected}" x:DataType="vm:PlaylistDraft"
+                    Margin="0,0,14,0">
+
+          <TextBox Text="{Binding Name}" PlaceholderText="Holiday evening"
+                   AutomationProperties.Name="Playlist name"
+                   AutomationProperties.AutomationId="PlaylistName" />
+
+          <ItemsControl ItemsSource="{Binding Steps}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:PlaylistStepRow">
+                <Grid ColumnDefinitions="24,*,Auto,Auto,Auto" RowDefinitions="Auto,Auto" Margin="0,0,0,6">
+                  <TextBlock Classes="hint" Text="{Binding Number}" VerticalAlignment="Center" />
+
+                  <ComboBox Grid.Column="1" ItemsSource="{Binding Scenes}" SelectedItem="{Binding Scene}"
+                            PlaceholderText="pick a scene" HorizontalAlignment="Stretch"
+                            AutomationProperties.AutomationId="PlaylistStepScene">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate x:DataType="vm:PlaylistScene">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                          <Border Width="34" Height="14" CornerRadius="3" VerticalAlignment="Center"
+                                  Background="{Binding Swatch}"
+                                  BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1"
+                                  IsVisible="{Binding Swatch, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                          <TextBlock Text="{Binding Name}" VerticalAlignment="Center"
+                                     TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+
+                  <NumericUpDown Grid.Column="2" Value="{Binding Minutes}" Minimum="0.1" Maximum="105"
+                                 Increment="1" FormatString="0.##" Width="104" Margin="8,0,0,0"
+                                 ToolTip.Tip="How long this scene is shown, up to 105 minutes"
+                                 AutomationProperties.Name="Minutes"
+                                 AutomationProperties.AutomationId="PlaylistStepMinutes" />
+                  <TextBlock Grid.Column="3" Text="minutes" VerticalAlignment="Center" Margin="6,0,8,0" />
+
+                  <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="4">
+                    <Button Padding="7,3" VerticalAlignment="Center" ToolTip.Tip="Move up"
+                            AutomationProperties.Name="Move up"
+                            Command="{Binding $parent[ItemsControl].((vm:PlaylistDraft)DataContext).MoveUpCommand}"
+                            CommandParameter="{Binding}">
+                      <TextBlock Text="&#xE74A;" FontSize="13" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
+                    </Button>
+                    <Button Padding="7,3" VerticalAlignment="Center" ToolTip.Tip="Move down"
+                            AutomationProperties.Name="Move down"
+                            Command="{Binding $parent[ItemsControl].((vm:PlaylistDraft)DataContext).MoveDownCommand}"
+                            CommandParameter="{Binding}">
+                      <TextBlock Text="&#xE74B;" FontSize="13" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
+                    </Button>
+                    <Button Padding="7,3" VerticalAlignment="Center" ToolTip.Tip="Take this scene out of the playlist"
+                            AutomationProperties.Name="Take this scene out of the playlist"
+                            Command="{Binding $parent[ItemsControl].((vm:PlaylistDraft)DataContext).RemoveStepCommand}"
+                            CommandParameter="{Binding}">
+                      <TextBlock Text="&#xE74D;" FontSize="13" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
+                    </Button>
+                  </StackPanel>
+
+                  <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="4" Margin="0,3,0,0"
+                             FontSize="12" Foreground="#C9821B" TextWrapping="Wrap"
+                             Text="{Binding Scene.LeavesOut, FallbackValue=&apos;&apos;}"
+                             IsVisible="{Binding Scene.LeavesOut, Converter={x:Static StringConverters.IsNotNullOrEmpty}, FallbackValue=False}" />
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <Button Content="Add a scene" Command="{Binding AddStepCommand}"
+                    AutomationProperties.AutomationId="AddPlaylistStep" />
+            <TextBlock Classes="hint" Text="{Binding Length}" VerticalAlignment="Center" />
+          </StackPanel>
+
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <TextBlock Text="Fade between scenes" VerticalAlignment="Center" />
+            <NumericUpDown Value="{Binding FadeSeconds}" Minimum="0" Maximum="60" Increment="0.5"
+                           FormatString="0.#" Width="104" AutomationProperties.Name="Fade, in seconds" />
+            <TextBlock Text="seconds" VerticalAlignment="Center" />
+          </StackPanel>
+
+          <CheckBox Content="Shuffle the order" IsChecked="{Binding Shuffle}"
+                    ToolTip.Tip="Every controller gets the same order, so the house stays together" />
+
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <TextBlock Text="Play" VerticalAlignment="Center" />
+            <ComboBox ItemsSource="{Binding Endings}" SelectedIndex="{Binding Ending}" MinWidth="300"
+                      AutomationProperties.Name="How it ends"
+                      AutomationProperties.AutomationId="PlaylistEnding" />
+          </StackPanel>
+
+          <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding Ends}">
+            <NumericUpDown Value="{Binding Times}" Minimum="1" Maximum="100" Increment="1"
+                           FormatString="0" Width="104" AutomationProperties.Name="Number of times" />
+            <TextBlock Text="times through, then" VerticalAlignment="Center" />
+            <TextBlock Text="lights off" VerticalAlignment="Center" IsVisible="{Binding !EndsOnAscene}" />
+            <ComboBox ItemsSource="{Binding Scenes}" SelectedItem="{Binding EndScene}" MinWidth="200"
+                      PlaceholderText="pick a scene" IsVisible="{Binding EndsOnAscene}"
+                      AutomationProperties.Name="The scene it finishes on" />
+          </StackPanel>
+
+          <Button Content="Make a scene that plays this…" Click="OnMakeScene" Margin="0,8,0,0"
+                  AutomationProperties.AutomationId="MakePlaylistScene"
+                  ToolTip.Tip="Closes this window, keeping your changes, and makes a scene in which every controller runs this playlist" />
+
+        </StackPanel>
+      </ScrollViewer>
+    </Panel>
+
+  </DockPanel>
+</Window>

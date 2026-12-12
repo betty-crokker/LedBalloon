@@ -69,12 +69,17 @@ LedBalloon's own saved appearances, called **scenes**, store no LED indices at a
 the indices are resolved from the project at the moment the scene is applied. Fix a length in one
 place and every scene follows.
 
-Two words cover the whole of it:
+Three words cover the whole of it:
 
 | Word | Means | Example |
 | --- | --- | --- |
 | **Look** | a named appearance for **one** run: effect, palette, speed, colors | "Warm white" |
 | **Scene** | what each run wears, across the whole house | "Christmas" |
+| **Playlist** | scenes shown one after another, each for a set time | "Holiday evening" |
+
+A controller in a scene either shows the scene's own effects or runs a playlist. Timers and the
+power-cut setting only ever pick a scene, so "start the playlist at eleven" is a timer that shows a
+scene that runs it. The controllers play it themselves, with no PC running.
 
 **Preset** is not a third idea. It is what a WLED controller calls the thing LedBalloon writes onto
 it when a scene is saved, so that the 23:30 timer and the wall button can recall it with no PC
@@ -314,7 +319,7 @@ socket, falling back to HTTP while it reconnects.
 **Terminology.** On screen, a *stretch* is a length of lights somebody named, and *WLED segment* is
 WLED's own unit: a set of LEDs running one effect. They are usually one for one, but a scene can
 split a stretch into several segments (by length, every Nth LED, or overlapping), and a repeating
-pattern of colors is several too, which is why they have separate names.
+pattern of colors is one for each color, which is why they have separate names.
 The code and the saved layout still say `Segment` for a stretch, so old layouts keep loading.
 *Output* or *bus* is a physical IO port. In code, `LedBalloon.Core.Layout.Segment` is the durable
 definition with geometry; `LedBalloon.Core.Models.WledSegment` is the wire format it resolves into.

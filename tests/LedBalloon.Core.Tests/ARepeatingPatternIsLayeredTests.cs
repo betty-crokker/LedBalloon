@@ -122,6 +122,42 @@ public class ARepeatingPatternIsLayeredTests
         Assert.Equal((10, 29, true), (red.Start!.Value, red.Stop!.Value, red.Reverse!.Value));
     }
 
+    /// <summary>Saying an old pattern the new way must not change a single thing that is sent.</summary>
+    [Theory]
+    [InlineData("#000000,#FF0000,#000000,#00FF00", 2, 1)]
+    [InlineData("#000000,#000000,#FF0000,#000000,#000000,#FF0000", 2, 2)]
+    [InlineData("#FF0000,#000000,#00FF00,#000000", 4, 0)]
+    [InlineData("#000000,#FF0000,#00FF00", 3, 0)]
+    [InlineData("#FF0000,#FF0000,#00FF00", 3, 0)]
+    [InlineData("#000000,#000000", 2, 0)]
+    public void Tidying_an_old_pattern_lights_the_same_leds(string old, int colors, int gap)
+    {
+        var run = new Segment { Count = 41, Reverse = true };
+        var look = new Appearance { Effect = 74, Pattern = [.. old.Split(',')] };
+
+        string before = Sent();
+        look.TidyPattern();
+
+        Assert.Equal((colors, 1, gap), (look.Pattern!.Count, look.PatternUse!.Value, look.PatternGap!.Value));
+        Assert.Equal(before, Sent());
+
+        string Sent() => System.Text.Json.JsonSerializer.Serialize(
+            new WledState { Segments = [.. SceneResolver.Layered(run, look)] },
+            LedBalloon.Core.Json.WledJson.Default.WledState);
+    }
+
+    /// <summary>WLED keeps the skip in a byte; past it the colors would drift out of step.</summary>
+    [Fact]
+    public void A_gap_too_wide_for_wled_is_narrowed_for_every_color_alike()
+    {
+        var look = new Appearance { Pattern = ["#FF0000", "#00FF00", "#0000FF"], PatternUse = 5, PatternGap = 200 };
+
+        IReadOnlyList<WledSegment> drawn = SceneResolver.Layered(new Segment { Count = 300 }, look);
+
+        Assert.All(drawn, s => Assert.Equal((5, 253), (s.Grouping!.Value, s.Spacing!.Value)));
+        Assert.Equal([81, 167, 253], drawn.Select(s => s.Start!.Value));
+    }
+
     [Fact]
     public void The_preset_carries_the_layers()
     {

@@ -81,6 +81,14 @@ public sealed partial class ControllerSegments : ObservableObject
     /// </remarks>
     public string BrightnessReaches { get; } = string.Empty;
 
+    /// <summary>
+    /// Whether this controller runs a playlist in the open scene, and which. Null with no scene
+    /// open, when there is nothing to choose.
+    /// </summary>
+    public ControllerPlaylist? Runs { get; set; }
+
+    public bool RunsPlaylist => Runs is { RunsPlaylist: true };
+
     public bool HasBrightnessWarning => BrightnessReaches.Length > 0;
 
     /// <summary>

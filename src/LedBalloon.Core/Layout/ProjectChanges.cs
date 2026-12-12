@@ -23,7 +23,7 @@ public static class ProjectChanges
     /// <summary>Top-level keys that are bookkeeping, or covered by their own line below.</summary>
     private static readonly HashSet<string> NotAchange =
         ["revision", "savedUtc", "schema", "photoOnDevice", "photoPath", "controllers", "segments",
-         "scenes", "looks", "palettes", "photoHash"];
+         "scenes", "looks", "palettes", "playlists", "photoHash"];
 
     /// <summary>Fields on a controller the app keeps up to date by itself.</summary>
     private static readonly HashSet<string> ControllerBookkeeping = ["lastHost", "mdns"];
@@ -82,6 +82,7 @@ public static class ProjectChanges
         Scenes(before, after, controllerNames, runNames, said);
         Looks(before, after, said);
         Palettes(before, after, said);
+        Named(before, after, "playlists", "Playlist", said);
 
         if (!Same(before["photoHash"], after["photoHash"]))
         {
@@ -228,6 +229,7 @@ public static class ProjectChanges
     {
         Dictionary<string, JsonObject> was = ById(before, "scenes", "id");
         Dictionary<string, JsonObject> now = ById(after, "scenes", "id");
+        Dictionary<string, string> playlistNames = Names(after, "playlists", "id");
 
         foreach ((string id, JsonObject scene) in now)
         {
@@ -277,8 +279,23 @@ public static class ProjectChanges
                 parts.Add(string.Join(", ", runs));
             }
 
+            JsonObject oldLists = old["playlists"] as JsonObject ?? [];
+            JsonObject newLists = scene["playlists"] as JsonObject ?? [];
+
+            foreach (string key in newLists.Select(p => p.Key).Union(oldLists.Select(p => p.Key)))
+            {
+                if (!Same(oldLists[key], newLists[key]))
+                {
+                    string where = ControllerName(key, controllerNames);
+
+                    parts.Add(Text(newLists[key]) is { } list
+                        ? $"{where} runs the playlist '{(playlistNames.TryGetValue(list, out string? called) ? called : list)}'"
+                        : $"{where} shows its own effects");
+                }
+            }
+
             List<string> other = Differing(
-                old, scene, SceneBookkeeping, "name", "brightnessByController", "segments");
+                old, scene, SceneBookkeeping, "name", "brightnessByController", "segments", "playlists");
 
             if (other.Count > 0)
             {
