@@ -69,6 +69,8 @@ public static class SceneResolver
             Segments = [],
         };
 
+        var layers = new List<WledSegment>();
+
         foreach (Segment segment in project.SegmentsOn(controllerKey))
         {
             var wled = new WledSegment
@@ -83,18 +85,350 @@ public static class SceneResolver
 
             if (scene.Segments.TryGetValue(segment.Id, out SceneEntry? entry))
             {
-                Apply(wled, project.Wearing(entry));
+                Appearance wearing = project.Wearing(entry);
+                Wear(wled, segment, wearing);
+                layers.AddRange((wled.Layers ?? []).Select(layer => layer.Look));
             }
             else if (scene.UnlistedSegmentsOff)
             {
                 wled.On = false;
             }
 
+            // A run that has its own colors per LED in some scene, or several segments over it, is
+            // left frozen by that scene, and a frozen run ignores every effect sent to it - so
+            // every other scene has to thaw it, or putting Christmas on after it leaves the bulbs
+            // showing the last scene. Only those runs, so the presets of everything else stay
+            // exactly as they were published.
+            if (mentioned && wled.Individual is null && IsFrozenSomewhere(project, segment.Id))
+            {
+                wled.Frozen = false;
+
+                // And the settings StandUnder leaves behind, for a scene too old to have said: an
+                // effect that inherited a ticked Overlay would draw over the last scene for ever.
+                if (wled.Effect is not null)
+                {
+                    wled.Intensity ??= 128;
+                    wled.Option2 ??= false;
+                }
+            }
+
             state.Segments.Add(wled);
+        }
+
+        // A scene that says nothing about this controller says nothing about its extra segments.
+        if (mentioned)
+        {
+            AddExtraSegments(project, controllerKey, state.Segments, layers);
         }
 
         return state;
     }
+
+    /// <summary>The longest repeating pattern a run can have.</summary>
+    /// <remarks>WLED's spacing is a byte, but nobody is writing out a pattern of two hundred.</remarks>
+    public const int MaxPatternLength = 32;
+
+    /// <summary>WLED's built-in "* Color 1" palette: the segment's first color, and nothing else.</summary>
+    /// <remarks>Built-in palette numbers are fixed in the firmware, the same on every controller.</remarks>
+    public const int ColorOnePalette = 2;
+
+    /// <summary>
+    /// Puts an appearance on a run's own segment, with the other segments it needs, if it needs
+    /// any, as <see cref="WledSegment.Layers"/>.
+    /// </summary>
+    public static void Wear(WledSegment wled, Segment segment, Appearance look)
+    {
+        ArgumentNullException.ThrowIfNull(wled);
+        ArgumentNullException.ThrowIfNull(segment);
+        ArgumentNullException.ThrowIfNull(look);
+
+        Apply(wled, look);
+
+        // Even when none of them has an LED to its name - a split of a stretch since found to be
+        // shorter - because what it was split into is what the scene says it shows.
+        if (wled.On == true && look is { Split.Count: > 0 } or { Pattern.Count: > 0 })
+        {
+            StandUnder(wled, segment, Layered(segment, look));
+        }
+    }
+
+    /// <summary>
+    /// Whether a controller is showing a run that several segments draw: the still floor under its
+    /// own number, and each of the segments over it just as they were sent.
+    /// </summary>
+    /// <remarks>
+    /// The floor is the same whatever is over it, so without the second half every split scene was
+    /// the same scene. Palettes are compared as the project numbers them.
+    /// </remarks>
+    public static bool IsShowing(
+        LedBalloonProject project, string controllerKey, WledSegment wanted, IReadOnlyList<WledSegment> reported)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        ArgumentNullException.ThrowIfNull(wanted);
+        ArgumentNullException.ThrowIfNull(reported);
+
+        return reported.FirstOrDefault(s => s.Id == wanted.Id) is { } floor && DrawsNothing(floor) &&
+               (wanted.Layers ?? []).All(layer => reported.Any(now =>
+               {
+                   WledSegment want = layer.Look;
+
+                   if (now.Id != want.Id || now.Start != want.Start || now.Stop != want.Stop ||
+                       (now.Grouping ?? 1) != want.Grouping || (now.Spacing ?? 0) != want.Spacing ||
+                       (now.Offset ?? 0) != want.Offset || (now.Reverse ?? false) != want.Reverse ||
+                       (now.Mirror ?? false) != want.Mirror)
+                   {
+                       return false;
+                   }
+
+                   SceneEntry showing = Describe(now);
+                   showing.Palette = project.PaletteFromController(controllerKey, showing.Palette);
+                   return showing.Matches(Describe(want));
+               }));
+    }
+
+    /// <summary>The WLED segments that draw a run which takes more than one, in drawing order.</summary>
+    /// <remarks>
+    /// Two things need it. A repeating pattern is one segment per color, each drawing only that
+    /// color's bulbs, so with a twinkling effect the reds come and go independently of the greens.
+    /// (Twinklefox and Twinklecat time each bulb by its number within the segment, so the fifth red
+    /// and the fifth green go together; Colortwinkles spawns at random and does not.) A split is
+    /// whatever segments the scene says. Empty for a run that is all one segment.
+    /// </remarks>
+    public static IReadOnlyList<WledSegment> Layered(Segment segment, Appearance look)
+    {
+        ArgumentNullException.ThrowIfNull(segment);
+        ArgumentNullException.ThrowIfNull(look);
+
+        IEnumerable<SplitSegment> wanted =
+            look.Split is { Count: > 0 } split ? split
+            : look.Pattern is { Count: > 0 } pattern ? PatternSegments(look, pattern)
+            : [];
+
+        var drawn = new List<WledSegment>();
+
+        foreach (SplitSegment part in wanted)
+        {
+            if (SplitGeometry.Place(segment, part) is not { } wled)
+            {
+                continue;
+            }
+
+            Apply(wled, part);
+
+            // Never left to whatever the last scene had in this segment number: these are numbered
+            // by position, and the fourth segment of one scene is nothing to do with the fourth of
+            // the next.
+            wled.Individual = null;
+            wled.Frozen = false;
+            wled.Brightness ??= wled.On == true ? (byte)255 : null;
+            wled.Effect ??= 0;
+            wled.Palette ??= 0;
+            wled.Speed ??= 128;
+            wled.Intensity ??= 128;
+            wled.Custom1 ??= 128;
+            wled.Custom2 ??= 128;
+            wled.Custom3 ??= 16;
+            wled.Option1 ??= false;
+            wled.Option2 ??= false;
+            wled.Option3 ??= false;
+            wled.Colors =
+            [
+                (part.Primary ?? RgbColor.White).ToWledArray(),
+                (part.Secondary ?? RgbColor.Black).ToWledArray(),
+                (part.Tertiary ?? RgbColor.Black).ToWledArray(),
+            ];
+
+            drawn.Add(wled);
+        }
+
+        return drawn;
+    }
+
+    private static IEnumerable<SplitSegment> PatternSegments(Appearance look, List<string> pattern)
+    {
+        int period = Math.Min(pattern.Count, MaxPatternLength);
+
+        for (int k = 0; k < period; k++)
+        {
+            if (!RgbColor.TryParse(pattern[k], out RgbColor color) || IsBlack(color))
+            {
+                continue;
+            }
+
+            var part = new SplitSegment();
+            look.CopyTo(part);
+            part.Pattern = null;
+            part.Pixels = null;
+            part.First = k + 1;
+            part.Skip = period - 1;
+            part.Primary = color;
+
+            // Always "* Color 1", whatever the scene says: the layer's color reaches the effect as
+            // its Color 1, and any other palette paints over it - Rainbow would turn every red,
+            // green and blue into the same rainbow. The editor hides the picker for this.
+            part.Palette = ColorOnePalette;
+
+            yield return part;
+        }
+    }
+
+    /// <summary>WLED's Glitter, by its built-in number: see <see cref="StandUnder"/>.</summary>
+    private const int GlitterEffect = 87;
+
+    /// <summary>
+    /// Makes the run's own segment a still, black floor for the segments that draw it.
+    /// </summary>
+    /// <remarks>
+    /// Black, painted once and frozen. Not a running Solid: WLED redraws a Solid segment whenever
+    /// one before it draws, lowest id first, and an effect like Colortwinkles keeps its state in its own
+    /// pixels - it reads back what it drew last frame to brighten or fade it. A Solid run underneath
+    /// wipes those pixels before the layers read them, and every twinkle dies at birth: on South the
+    /// whole roofline stayed dark. (Off is no better: an unlit segment still runs and paints black.)
+    /// An empty "i" freezes the run and fills it black once, unless it was frozen already - hence
+    /// frz false in front of it - and a frozen segment is never drawn again.
+    /// <para>
+    /// Until the power is switched off, which thaws every segment, and coming back on does not
+    /// freeze them again. So what is left running underneath has to be something that draws nothing:
+    /// Glitter with Overlay ticked paints no background, and at intensity 0 it never sparkles.
+    /// </para>
+    /// </remarks>
+    private static void StandUnder(WledSegment run, Segment segment, IReadOnlyList<WledSegment> drawn)
+    {
+        run.Brightness = null;
+        run.Effect = GlitterEffect;
+        run.Palette = 0;
+        run.Intensity = 0;
+        run.Colors = [RgbColor.Black.ToWledArray()];
+        run.Frozen = false;
+        run.Individual = [];
+        run.Option1 = run.Option3 = null;
+        run.Option2 = true;
+        run.Layers = [.. drawn.Select(wled => new SegmentLayer(SplitGeometry.Covers(segment, wled), wled))];
+    }
+
+    private static bool DrawsNothing(WledSegment wled) =>
+        wled.Frozen == true || wled.On == false ||
+        (wled.Effect == GlitterEffect && wled.Option2 == true && wled.Intensity == 0);
+
+    /// <summary>
+    /// A run as a controller reports it, with the other segments lying over it put back on it.
+    /// </summary>
+    /// <remarks>
+    /// The controller lists them side by side and says nothing about which belong together, so a
+    /// scene that splits the roofline read back as a dark roofline: the floor is all that is there
+    /// under the roofline's own number. Returned as it came when nothing lies over it.
+    /// </remarks>
+    public static WledSegment WithLayers(
+        LedBalloonProject project, Segment run, WledSegment wled, IReadOnlyList<WledSegment> reported)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        ArgumentNullException.ThrowIfNull(run);
+        ArgumentNullException.ThrowIfNull(wled);
+        ArgumentNullException.ThrowIfNull(reported);
+
+        int runs = project.SegmentsOn(run.ControllerKey ?? string.Empty).Count;
+
+        if (wled.Layers is not null || reported.Count <= runs)
+        {
+            return wled;
+        }
+
+        HashSet<int> own =
+            [.. project.SegmentsOn(run.ControllerKey ?? string.Empty).Select(project.WledSegmentIdFor)];
+
+        WledSegment[] over =
+        [
+            .. reported
+                .Where(s => s.Id is { } id && !own.Contains(id) && s.On != false &&
+                            s.Start >= run.Start && s.Stop > s.Start && s.Stop <= run.StopExclusive)
+                .OrderBy(s => s.Id),
+        ];
+
+        if (over.Length == 0)
+        {
+            return wled;
+        }
+
+        WledSegment whole = wled.Clone();
+        whole.Layers =
+        [
+            .. (DrawsNothing(wled) ? over : over.Prepend(wled))
+                .Select(s => new SegmentLayer(SplitGeometry.Covers(run, s), s)),
+        ];
+        return whole;
+    }
+
+    private static bool IsBlack(RgbColor color) => color.R == 0 && color.G == 0 && color.B == 0;
+
+    /// <summary>
+    /// Numbers the extra segments after the controller's own, and clears the ones this scene does
+    /// not use.
+    /// </summary>
+    /// <remarks>
+    /// WLED gives a new segment the next number at the end of its list, whatever number was asked
+    /// for, so extras are numbered straight after the highest segment the project has on this
+    /// controller and sent in order. A preset leaves alone any segment it does not mention, so every
+    /// scene on a controller where some scene has extras says something about every extra number
+    /// any scene uses - the ones it draws, and <c>stop: 0</c> for the rest, which WLED takes as
+    /// "this segment is gone". Without that, putting Christmas on after a pattern left the pattern
+    /// drawing over it. Controllers with no extras in any scene get nothing, so their presets stay
+    /// exactly as they were.
+    /// </remarks>
+    private static void AddExtraSegments(
+        LedBalloonProject project, string controllerKey, List<WledSegment> segments, List<WledSegment> layers)
+    {
+        int reserved = Math.Max(ExtraSegmentsOn(project, controllerKey), layers.Count);
+
+        if (reserved == 0 || segments.Count == 0)
+        {
+            return;
+        }
+
+        int next = segments.Max(s => s.Id ?? 0) + 1;
+
+        for (int i = 0; i < reserved; i++)
+        {
+            if (i < layers.Count)
+            {
+                layers[i].Id = next + i;
+                segments.Add(layers[i]);
+            }
+            else
+            {
+                segments.Add(new WledSegment { Id = next + i, Stop = 0 });
+            }
+        }
+    }
+
+    /// <summary>The most extra segments any one scene puts on this controller.</summary>
+    public static int ExtraSegmentsOn(LedBalloonProject project, string controllerKey)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+
+        return project.Scenes
+            .Select(scene => ExtraSegmentsIn(project, scene, controllerKey))
+            .DefaultIfEmpty(0)
+            .Max();
+    }
+
+    /// <summary>How many segments a scene needs on a controller beyond one per stretch.</summary>
+    public static int ExtraSegmentsIn(LedBalloonProject project, Scene scene, string controllerKey)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        ArgumentNullException.ThrowIfNull(scene);
+
+        return project.SegmentsOn(controllerKey).Sum(run =>
+            scene.Segments.TryGetValue(run.Id, out SceneEntry? entry) &&
+            project.Wearing(entry) is { } wearing && wearing.On != false && wearing.Brightness != 0
+                ? Layered(run, wearing).Count
+                : 0);
+    }
+
+    private static bool IsFrozenSomewhere(LedBalloonProject project, string segmentId) =>
+        project.Scenes.Any(scene =>
+            scene.Segments.TryGetValue(segmentId, out SceneEntry? entry) &&
+            project.Wearing(entry) is
+                { Pixels.Count: > 0 } or { Pattern.Count: > 0 } or { Split.Count: > 0 });
 
     /// <summary>
     /// Builds the per-controller patches that make each device's segments match the project layout,
@@ -169,6 +503,26 @@ public static class SceneResolver
 
                 SceneEntry captured = Describe(wled);
                 captured.Palette = project.PaletteFromController(controllerKey, captured.Palette);
+
+                // Several segments on one run, most likely this app's own doing: written down as the
+                // split they are, rather than as the dark floor underneath them.
+                if (WithLayers(project, segment, wled, state.Segments!).Layers is { Count: > 0 } layers)
+                {
+                    captured.Split = [.. layers.Select(layer => SplitGeometry.Read(segment, layer.Look))];
+                    captured.On = null;
+                    captured.Brightness = null;
+
+                    foreach (SplitSegment part in captured.Split)
+                    {
+                        part.Palette = project.PaletteFromController(controllerKey, part.Palette);
+                    }
+
+                    SplitSegment lowest = captured.Split[0];
+                    captured.Effect = lowest.Effect;
+                    captured.Palette = lowest.Palette;
+                    captured.PrimaryHex = lowest.PrimaryHex;
+                }
+
                 scene.Segments[segment.Id] = captured;
             }
         }
@@ -185,8 +539,9 @@ public static class SceneResolver
         {
             On = wled.On,
             Brightness = wled.Brightness,
-            Primary = wled.Colors is { Length: > 0 } ? wled.PrimaryColor : null,
-            Secondary = wled.Colors is { Length: > 1 } ? wled.SecondaryColor : null,
+            Primary = Slot(wled, 0),
+            Secondary = Slot(wled, 1),
+            Tertiary = Slot(wled, 2),
             Effect = wled.Effect,
             Palette = wled.Palette,
             Speed = wled.Speed,
@@ -194,8 +549,37 @@ public static class SceneResolver
             Custom1 = wled.Custom1,
             Custom2 = wled.Custom2,
             Custom3 = wled.Custom3,
+            Check1 = wled.Option1,
+            Check2 = wled.Option2,
+            Check3 = wled.Option3,
+
+            // Only ever present in a preset the app wrote; a controller's live state never says.
+            Pixels = wled.Individual is { Length: > 0 } individual ? [.. individual.Select(Hex)] : null,
         };
     }
+
+    /// <summary>
+    /// One color slot, or null when the segment said nothing about it.
+    /// </summary>
+    /// <remarks>
+    /// A patch that changes one slot carries the others as nulls - <c>[null, null, [255,0,0]]</c>
+    /// for the third - and reading those as black is how picking Glitter's color used to blank
+    /// out the scene's first two. The third slot was not read at all, so the color itself was lost.
+    /// </remarks>
+    private static RgbColor? Slot(WledSegment wled, int index) =>
+        wled.Colors is { } colors && index < colors.Length && colors[index] is { } rgb
+            ? RgbColor.FromWledArray(rgb)
+            : null;
+
+    /// <summary>A color as the scene writes it down: <c>#RRGGBB</c>.</summary>
+    private static string Hex(string wled) =>
+        RgbColor.TryParse(wled.StartsWith('#') ? wled : "#" + wled, out RgbColor color) ? color.ToHex() : "#000000";
+
+    /// <summary>A color as WLED's <c>i</c> array takes it: <c>RRGGBB</c>, no hash.</summary>
+    internal static string WledHex(string hex) =>
+        RgbColor.TryParse(hex.StartsWith('#') ? hex : "#" + hex, out RgbColor color)
+            ? color.ToHex().TrimStart('#')
+            : "000000";
 
     /// <summary>
     /// Folds a hand edit into what a run wears, changing only what the edit actually said.
@@ -223,6 +607,15 @@ public static class SceneResolver
             entry.LookId = null;
         }
 
+        AbsorbInto(entry, patch);
+    }
+
+    /// <summary>The same for anything with an appearance - one segment of a split, in particular.</summary>
+    public static void AbsorbInto(Appearance entry, WledSegment patch)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        ArgumentNullException.ThrowIfNull(patch);
+
         entry.On = patch.On ?? entry.On;
         entry.Brightness = patch.Brightness ?? entry.Brightness;
         entry.Effect = patch.Effect ?? entry.Effect;
@@ -232,16 +625,24 @@ public static class SceneResolver
         entry.Custom1 = patch.Custom1 ?? entry.Custom1;
         entry.Custom2 = patch.Custom2 ?? entry.Custom2;
         entry.Custom3 = patch.Custom3 ?? entry.Custom3;
+        entry.Check1 = patch.Option1 ?? entry.Check1;
+        entry.Check2 = patch.Option2 ?? entry.Check2;
+        entry.Check3 = patch.Option3 ?? entry.Check3;
 
-        if (patch.Colors is { Length: > 0 })
+        // Sent with the segment's own colors per LED: those are the description now. Sent thawed
+        // with none: they are not any more.
+        if (patch.Individual is { } individual)
         {
-            entry.Primary = patch.PrimaryColor;
+            entry.Pixels = [.. individual.Select(Hex)];
+        }
+        else if (patch.Frozen == false)
+        {
+            entry.Pixels = null;
         }
 
-        if (patch.Colors is { Length: > 1 })
-        {
-            entry.Secondary = patch.SecondaryColor;
-        }
+        entry.Primary = Slot(patch, 0) ?? entry.Primary;
+        entry.Secondary = Slot(patch, 1) ?? entry.Secondary;
+        entry.Tertiary = Slot(patch, 2) ?? entry.Tertiary;
     }
 
     /// <summary>Writes an appearance onto a WLED segment, leaving its bounds alone.</summary>
@@ -263,6 +664,19 @@ public static class SceneResolver
         segment.Custom1 = appearance.Custom1;
         segment.Custom2 = appearance.Custom2;
         segment.Custom3 = appearance.Custom3;
+        segment.Option1 = appearance.Check1;
+        segment.Option2 = appearance.Check2;
+        segment.Option3 = appearance.Check3;
+
+        if (appearance.Pixels is { Count: > 0 } pixels)
+        {
+            // Solid underneath, so if anything ever thaws the run it settles on the first bulb's
+            // color rather than leaping into whatever effect was there before. Thawed first, so
+            // WLED blacks the run and starts again instead of overlaying on the last scene.
+            segment.Effect = 0;
+            segment.Frozen = false;
+            segment.Individual = [.. pixels.Select(WledHex)];
+        }
 
         if (appearance.Primary is { } primary)
         {

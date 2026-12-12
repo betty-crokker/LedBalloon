@@ -1162,7 +1162,8 @@ public sealed class HouseCanvas : Control
             return new RunAppearance(false, new RgbColor(40, 42, 48), null, 1, 0);
         }
 
-        // Named here so the simulation lookup below reads as being about this run's controller.
+        // A run several segments draw is reported as several segments, and drawn as one run.
+        wled = SceneResolver.WithLayers(project, segment, wled, segments);
 
         RgbColor color = wled.Colors is { Length: > 0 } ? wled.PrimaryColor : RgbColor.White;
 
@@ -1175,7 +1176,9 @@ public sealed class HouseCanvas : Control
 
         // A run on a palette is lit even when its primary color happens to be dark.
         bool hasPalette = wled.Palette is > 0;
-        bool isLit = hasPalette ? scale > 0.05 : scaled.R + scaled.G + scaled.B > 12;
+        bool isLit = hasPalette || wled.Layers is not null || wled.Individual is { Length: > 0 }
+            ? scale > 0.05
+            : scaled.R + scaled.G + scaled.B > 12;
 
         EffectSimulation? running = SimulationFor(segment, wled, key);
 
@@ -1197,11 +1200,7 @@ public sealed class HouseCanvas : Control
             return null;
         }
 
-        string signature = string.Join(
-            '/',
-            wled.Effect, wled.Palette, wled.Speed, wled.Intensity, segment.Count,
-            wled.Colors is { Length: > 0 } ? wled.PrimaryColor.ToHex() : "-",
-            wled.Colors is { Length: > 1 } ? wled.SecondaryColor.ToHex() : "-");
+        string signature = EffectLibrary.SignatureOf(wled, segment.Count);
 
         if (_running.TryGetValue(id, out (string Signature, EffectSimulation Simulation) existing))
         {
@@ -1229,7 +1228,8 @@ public sealed class HouseCanvas : Control
             EffectNames?.GetValueOrDefault(controllerKey),
             palette,
             timing.IntervalMilliseconds,
-            timing.FrameTimeMilliseconds);
+            timing.FrameTimeMilliseconds,
+            index => PalettesOn(controllerKey)?.GetValueOrDefault(index));
 
         if (started is null)
         {
@@ -1293,7 +1293,7 @@ public sealed class HouseCanvas : Control
     private void DrawPlaceholder(DrawingContext context, Rect bounds)
     {
         var text = new FormattedText(
-            "Load a photo of the house at dusk, then draw each segment onto it.",
+            "Load a photo of the house at dusk, then draw each stretch onto it.",
             CultureInfo.CurrentCulture,
             FlowDirection.LeftToRight,
             Typeface.Default,

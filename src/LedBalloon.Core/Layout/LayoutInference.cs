@@ -46,7 +46,7 @@ public sealed record LayoutProposal(
         project.Segments.RemoveAll(s =>
             string.Equals(s.ControllerKey, controllerKey, StringComparison.OrdinalIgnoreCase));
 
-        string prefix = string.IsNullOrWhiteSpace(namePrefix) ? "Segment" : namePrefix;
+        string prefix = string.IsNullOrWhiteSpace(namePrefix) ? "Stretch" : namePrefix;
 
         int index = 0;
         foreach (SegmentCandidate candidate in Segments)
@@ -193,8 +193,8 @@ public static class LayoutInference
         foreach (BoundaryEvidence rejected in evidence.Where(e => !e.IsBusBoundary && e.PresetCount is > 0 && e.PresetCount < required))
         {
             conflicts.Add(
-                $"LED {rejected.Index} is a segment edge in only {rejected.PresetCount} of " +
-                $"{countedPresets} presets. Confirm whether a segment really starts there.");
+                $"LED {rejected.Index} is a WLED segment edge in only {rejected.PresetCount} of " +
+                $"{countedPresets} presets. Confirm whether a stretch really starts there.");
         }
 
         var segments = new List<SegmentCandidate>();

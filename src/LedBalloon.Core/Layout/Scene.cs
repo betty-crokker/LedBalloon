@@ -33,6 +33,37 @@ public class Appearance
     [JsonPropertyName("custom2")] public byte? Custom2 { get; set; }
     [JsonPropertyName("custom3")] public byte? Custom3 { get; set; }
 
+    /// <summary>
+    /// The three effect-specific tick boxes - Glitter's "Overlay", Twinklefox's "Cool" and the
+    /// like. Carried for the same reason as the sliders: ticking one in a scene and finding it gone
+    /// the next time the scene was put on was ticking it for nothing.
+    /// </summary>
+    [JsonPropertyName("check1")] public bool? Check1 { get; set; }
+    [JsonPropertyName("check2")] public bool? Check2 { get; set; }
+    [JsonPropertyName("check3")] public bool? Check3 { get; set; }
+
+    /// <summary>
+    /// One color per LED, first LED first, as hex - for a short run where each bulb is its own
+    /// color and nothing moves. When set, it is the whole description: the effect is Solid and the
+    /// color slots and palette are not used.
+    /// </summary>
+    [JsonPropertyName("leds")] public List<string>? Pixels { get; set; }
+
+    /// <summary>
+    /// A sequence of colors repeated along the run, as hex, black for "dark here" - red, black,
+    /// green, black would light every other LED alternately red and green. Each color that is not
+    /// black is drawn with the effect and settings above, independently of the others, so with a
+    /// twinkling effect the bulbs come and go on their own while the order along the run holds.
+    /// </summary>
+    [JsonPropertyName("pattern")] public List<string>? Pattern { get; set; }
+
+    /// <summary>
+    /// The WLED segments this scene cuts the stretch into, in the order they are drawn - a later one
+    /// covers an earlier one where they share LEDs. Null for a stretch that is all one segment,
+    /// which is nearly all of them. When set, it is the whole description.
+    /// </summary>
+    [JsonPropertyName("split")] public List<SplitSegment>? Split { get; set; }
+
     [JsonIgnore]
     public RgbColor? Primary
     {
@@ -71,6 +102,12 @@ public class Appearance
         other.Custom1 = Custom1;
         other.Custom2 = Custom2;
         other.Custom3 = Custom3;
+        other.Check1 = Check1;
+        other.Check2 = Check2;
+        other.Check3 = Check3;
+        other.Pixels = Pixels is null ? null : [.. Pixels];
+        other.Pattern = Pattern is null ? null : [.. Pattern];
+        other.Split = Split?.Select(segment => segment.Clone()).ToList();
     }
 
     /// <summary>
@@ -96,8 +133,22 @@ public class Appearance
             && Intensity == other.Intensity
             && Custom1 == other.Custom1
             && Custom2 == other.Custom2
-            && Custom3 == other.Custom3;
+            && Custom3 == other.Custom3
+            && Check1 == other.Check1
+            && Check2 == other.Check2
+            && Check3 == other.Check3
+            && SamePixels(Pixels, other.Pixels)
+            && SamePixels(Pattern, other.Pattern)
+            && (Split is null || other.Split is null
+                ? Split is null && other.Split is null
+                : Split.Count == other.Split.Count &&
+                  Split.Zip(other.Split).All(pair => pair.First.Same(pair.Second)));
     }
+
+    private static bool SamePixels(List<string>? a, List<string>? b) =>
+        a is null || b is null
+            ? a is null && b is null
+            : a.Count == b.Count && a.Zip(b).All(pair => SameHex(pair.First, pair.Second));
 
     private static bool SameHex(string? a, string? b) =>
         string.Equals(a, b, StringComparison.OrdinalIgnoreCase);

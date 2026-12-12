@@ -7,11 +7,10 @@
         x:DataType="vm:MainViewModel"
         Icon="/Assets/ledballoon.ico"
         Title="LedBalloon"
-        Width="520" SizeToContent="Height"
-        CanResize="False"
+        Width="1180" Height="780"
+        MinWidth="880" MinHeight="560"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False">
-
   <!-- Its own copies of the few styles and brushes it uses. They live in MainWindow, and a window
        is not inside another window's scope, so a class name borrowed from there would silently do
        nothing. Four styles is less to go wrong than moving the main window's whole sheet up to the
@@ -49,95 +48,163 @@
       <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="HorizontalContentAlignment" Value="Center" />
     </Style>
+
+    <!-- The bars line up under each other, which is the whole point of them, so a row of the list
+         adds nothing of its own to either side of its bar. -->
+    <Style Selector="ListBox.bars">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="ListBox.bars ListBoxItem">
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Margin" Value="0,2" />
+      <Setter Property="CornerRadius" Value="5" />
+      <Setter Property="MinHeight" Value="0" />
+    </Style>
+    <Style Selector="Button.small">
+      <Setter Property="Padding" Value="10,4" />
+      <Setter Property="FontSize" Value="13" />
+    </Style>
+    <Style Selector="TextBlock.field">
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
   </Window.Styles>
 
-  <Border Padding="18" Background="{DynamicResource PanelBackground}">
+  <Border Padding="20,16,20,16" Background="{DynamicResource PanelBackground}">
     <DockPanel>
 
-      <!-- Declared before the scroller so it keeps its room whatever is above it: the buttons are
+      <!-- Declared before the scrollers so it keeps its room whatever is above it: the buttons are
            the way out and must not be the thing that scrolls off the bottom. -->
       <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="8"
                   HorizontalAlignment="Right" Margin="0,14,0,0">
         <Button Name="CancelButton" Content="Cancel" Click="OnCancel" IsCancel="True"
                 AutomationProperties.AutomationId="SegmentCancel"
-                ToolTip.Tip="Put this segment back the way it was when this opened" />
-        <Button Name="SaveButton" Content="Save" Click="OnSave" IsDefault="True"
-                AutomationProperties.AutomationId="SegmentSave" />
+                ToolTip.Tip="Put this stretch back the way it was when this opened" />
+        <!-- OK rather than Save: the scene has every change already, and it is the main window's
+             Save that puts scenes on the controllers. -->
+        <Button Name="OkButton" Content="OK" Click="OnOk" IsDefault="True" MinWidth="80" HorizontalContentAlignment="Center"
+                AutomationProperties.AutomationId="SegmentOk" />
       </StackPanel>
 
-      <StackPanel DockPanel.Dock="Top" Spacing="2" Margin="0,0,0,10">
-        <TextBlock Classes="panelTitle" Text="{Binding SelectionLabel}"
-                   TextTrimming="CharacterEllipsis" />
-        <TextBlock Classes="hint" Text="Changing any of these changes this scene." />
-      </StackPanel>
+      <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+        <!-- Off is part of what a segment does in a scene, and nothing else in here can say it:
+             an effect changed on a segment the scene switches off is written down and stays dark.
+             It used to be a drop-down on the main screen, beside the pencil that opens this. -->
+        <CheckBox DockPanel.Dock="Right" Content="Lit in this scene" VerticalAlignment="Center"
+                  Margin="16,0,0,0"
+                  AutomationProperties.AutomationId="SegmentLitInScene"
+                  IsVisible="{Binding SegmentHasSceneSwitch}"
+                  IsChecked="{Binding SegmentLitInScene, Mode=TwoWay}" />
+        <StackPanel Spacing="2">
+          <!-- "Porchline in Christmas" rather than "Porchline": what is being changed here is a
+               scene, and the title is the first thing that can say so. -->
+          <TextBlock Classes="panelTitle" Text="{Binding SegmentEditorTitle}"
+                     TextTrimming="CharacterEllipsis" />
+          <TextBlock Classes="hint" Text="Changing any of these changes this scene." />
+        </StackPanel>
+      </DockPanel>
 
-      <ScrollViewer HorizontalScrollBarVisibility="Disabled" MaxHeight="560">
-        <StackPanel Spacing="4" Margin="0,0,6,0">
-
-          <!-- This run straightened out, as it is this instant.
-               A second band under it stacked the recent frames for a while, which caught a blink
-               too short to see - Halloween Eyes lights 8 LEDs out of 308 on about an eighth of
-               frames - and showed movement as a slope. It went: a second picture of the same run,
-               under a heading about time, read as a second thing the effect was doing. -->
-          <ctrl:StripPreview Height="34" Margin="0,0,0,4"
+      <!-- The stretch straightened out, as it is this instant, and under it each of the segments it
+           is split into: its own LEDs where they fall along the stretch, the rest left blank. All of
+           them are one thing being played, so a twinkle on a segment is the twinkle above it.
+           Outside the scrollers, because this is what every control below is judged by. -->
+      <StackPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+        <Grid ColumnDefinitions="210,*" Margin="10,0,0,0">
+          <StackPanel VerticalAlignment="Center" Margin="0,0,12,16">
+            <TextBlock Text="The whole stretch" FontWeight="SemiBold" />
+            <TextBlock Classes="hint"
+                       Text="{Binding PreviewLedCount, StringFormat={}{0} LEDs}" />
+          </StackPanel>
+          <ctrl:StripPreview Grid.Column="1" Height="76" Numbered="True"
                              AutomationProperties.AutomationId="SegmentPreview"
+                             Run="{Binding PreviewRun}"
                              Segment="{Binding PreviewSegment}"
                              LedCount="{Binding PreviewLedCount}"
                              EffectNames="{Binding PreviewEffectNames}"
                              Palette="{Binding PreviewPalette}"
+                             Palettes="{Binding PreviewPalettes}"
                              Timing="{Binding PreviewTiming}" />
+        </Grid>
 
-          <TextBlock Classes="hint" Text="{Binding SegmentPreviewCaption}" />
+        <ListBox Classes="bars" MaxHeight="212" Margin="0,4,0,0"
+                 AutomationProperties.AutomationId="SplitSegments"
+                 IsVisible="{Binding SegmentIsSplit}"
+                 ItemsSource="{Binding SplitRows}"
+                 SelectedItem="{Binding SelectedSplitRow, Mode=TwoWay}">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:SplitRow">
+              <StackPanel Margin="10,5,0,5" Background="Transparent">
+                <Grid ColumnDefinitions="210,*">
+                  <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
+                      <TextBlock Text="{Binding What}" TextTrimming="CharacterEllipsis" MaxWidth="110" />
+                    </StackPanel>
+                    <TextBlock Classes="hint" Text="{Binding Where}" />
+                  </StackPanel>
+                  <ctrl:StripPreview Grid.Column="1" Height="30"
+                                     Layer="{Binding Layer}"
+                                     Run="{Binding $parent[Window].((vm:MainViewModel)DataContext).PreviewRun}"
+                                     Segment="{Binding $parent[Window].((vm:MainViewModel)DataContext).PreviewSegment}"
+                                     LedCount="{Binding $parent[Window].((vm:MainViewModel)DataContext).PreviewLedCount}"
+                                     EffectNames="{Binding $parent[Window].((vm:MainViewModel)DataContext).PreviewEffectNames}"
+                                     Palette="{Binding $parent[Window].((vm:MainViewModel)DataContext).PreviewPalette}"
+                                     Palettes="{Binding $parent[Window].((vm:MainViewModel)DataContext).PreviewPalettes}"
+                                     Timing="{Binding $parent[Window].((vm:MainViewModel)DataContext).PreviewTiming}" />
+                </Grid>
+                <TextBlock Classes="hint" Margin="210,3,0,0" Text="{Binding Note}"
+                           AutomationProperties.AutomationId="SplitNote"
+                           IsVisible="{Binding HasNote}" />
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
 
-          <TextBlock Classes="hint" FontStyle="Italic" Margin="0,0,0,4"
-                     Text="{Binding SegmentPreviewNote}"
-                     IsVisible="{Binding SegmentPreviewNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        <StackPanel Orientation="Horizontal" Spacing="6" Margin="220,6,0,0"
+                    IsVisible="{Binding SegmentIsSplit}">
+          <Button Classes="small" Content="Add a segment" Command="{Binding AddSplitSegmentCommand}"
+                  IsEnabled="{Binding CanAddSplitSegment}"
+                  AutomationProperties.AutomationId="AddSplitSegment" />
+          <Button Classes="small" Content="Remove" Command="{Binding RemoveSplitSegmentCommand}"
+                  IsEnabled="{Binding CanRemoveSplitSegment}"
+                  AutomationProperties.AutomationId="RemoveSplitSegment" />
+          <Button Classes="small" Content="Move up" Command="{Binding MoveSplitUpCommand}"
+                  IsEnabled="{Binding CanMoveSplitUp}" />
+          <Button Classes="small" Content="Move down" Command="{Binding MoveSplitDownCommand}"
+                  IsEnabled="{Binding CanMoveSplitDown}" />
+        </StackPanel>
 
-          <!-- Not a simulation of the effect: the effect itself, on the house. WLED can take its
-               audio from the network instead of a microphone, so this sends the controller a kick,
-               a bass line and a hat, and the run does what it would do to music. -->
-          <StackPanel IsVisible="{Binding SegmentFollowsSound}" Margin="0,0,0,4">
-            <CheckBox Content="Play music to the house"
-                      AutomationProperties.AutomationId="SimulateSound"
-                      IsChecked="{Binding SimulateSound}" />
-            <TextBlock Classes="hint" FontStyle="Italic" Margin="22,0,0,0" TextWrapping="Wrap"
-                       Text="Neither controller has a microphone, so these effects sit still. This sends one invented music over the network and lets it run properly. The strip above cannot show it; the house can." />
+        <TextBlock Classes="hint" Margin="220,6,0,0" Text="{Binding SplitSummary}"
+                   IsVisible="{Binding SegmentIsSplit}" />
+        <TextBlock Classes="hint" Margin="220,4,0,0" Text="{Binding SegmentPreviewCaption}"
+                   IsVisible="{Binding !SegmentIsSplit}" />
+        <TextBlock Classes="hint" FontStyle="Italic" Margin="220,4,0,0"
+                   Text="{Binding SegmentPreviewNote}"
+                   IsVisible="{Binding SegmentPreviewNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+      </StackPanel>
+
+      <!-- Which LEDs on the left, what they show on the right. -->
+      <Grid ColumnDefinitions="5*,28,6*">
+      <ScrollViewer Grid.Column="0" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Spacing="4" Margin="0,0,12,0">
+
+          <StackPanel IsVisible="{Binding SegmentCanBeArranged}" Spacing="4" Margin="0,0,0,6">
+            <TextBlock Classes="heading" Margin="0,0,0,2" Text="How it is lit" />
+            <ComboBox ItemsSource="{Binding SegmentArrangements}"
+                      AutomationProperties.AutomationId="SegmentArrangement"
+                      SelectedItem="{Binding SegmentArrangement, Mode=TwoWay}"
+                      DisplayMemberBinding="{Binding Name}"
+                      HorizontalAlignment="Stretch" />
+            <TextBlock Classes="hint" Text="{Binding SegmentArrangement.About}" />
           </StackPanel>
 
-          <!-- First of the three, because it decides the other two. The color boxes are
-               whichever slots this effect reads and the palette picker is there only if it reads
-               one, so both of them appear, disappear and change their labels when this changes -
-               and a control that rearranges the things above it is read as having gone wrong. -->
-          <TextBlock Classes="hint" Margin="0,4,0,2" Text="Effect" />
-          <!-- A stamp of what that effect does on this segment, drawn the same way the preview
-               above is: the segment across, a few recent frames down. "Chunchun" is not a
-               description and neither is "Phased Noise", and the list is 187 of them - which is
-               why this opens a grid rather than dropping one line at a time. -->
-          <Button Click="OnPickEffect"
-                  AutomationProperties.AutomationId="SegmentEffect"
-                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                  Padding="8,6">
-            <DockPanel>
-              <TextBlock DockPanel.Dock="Right" Text="&#xE70D;" FontSize="11" Margin="8,0,2,0"
-                         VerticalAlignment="Center" Opacity="0.7"
-                         FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
-              <Border Width="140" Height="34" CornerRadius="3" ClipToBounds="True"
-                      VerticalAlignment="Center"
-                      BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1">
-                <Image Source="{Binding SegmentEffectPreview}" Stretch="Fill"
-                       RenderOptions.BitmapInterpolationMode="None" />
-              </Border>
-              <TextBlock Margin="10,0,0,0" VerticalAlignment="Center"
-                         TextTrimming="CharacterEllipsis"
-                         Text="{Binding SegmentEffectName}" />
-            </DockPanel>
-          </Button>
-
-          <!-- One box per color slot the effect actually reads, named the way the effect names it.
-               A single box called "Color" was wrong twice over: most effects read more than one
-               slot - Aurora reads three, Two Dots reads two and a background - and a good third of
-               them read none at all. -->
-          <ItemsControl ItemsSource="{Binding SegmentColors}" Margin="0,10,0,0">
+          <!-- For a short run of bulbs that are each meant to be their own color - seven on a porch
+               rail, a handful of feature lamps - and to stay that way. WLED takes one color per LED
+               and freezes the run so no effect draws over it; the preset carries the colors, so a
+               timer recalling the scene puts them back. -->
+          <ItemsControl ItemsSource="{Binding SegmentLedColors}" Margin="0,4,0,0"
+                        IsVisible="{Binding SegmentOwnColors}">
             <ItemsControl.ItemsPanel>
               <ItemsPanelTemplate>
                 <WrapPanel Orientation="Horizontal" />
@@ -145,11 +212,8 @@
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:SegmentColorSlot">
-                <!-- A window rather than a flyout hanging off the swatch. A flyout has no OK and
-                     no Cancel: it applies as you drag and closes when you click elsewhere, so there
-                     was no way to try a color and decide against it. -->
                 <Button Padding="6,4" VerticalAlignment="Center" Margin="0,0,8,6"
-                        AutomationProperties.AutomationId="SegmentColor"
+                        AutomationProperties.AutomationId="SegmentLedColor"
                         Command="{Binding PickCommand}">
                   <StackPanel Orientation="Horizontal" Spacing="8">
                     <Border Width="22" Height="22" CornerRadius="4"
@@ -162,111 +226,103 @@
             </ItemsControl.ItemTemplate>
           </ItemsControl>
 
-          <TextBlock Classes="hint" FontStyle="Italic" Margin="0,2,0,0"
-                     Text="{Binding SegmentColorNote}"
-                     IsVisible="{Binding SegmentColorNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-
-          <!-- Gone rather than greyed, when the effect ignores it. A disabled picker showing a
-               palette the effect never reads, under a line saying so, is the app arguing with
-               itself in front of the reader; the color boxes for a slot nothing reads are not
-               drawn either, and this is the same rule. Which is which comes from the port where
-               there is one and from the controller's own fxdata otherwise. -->
-          <StackPanel IsVisible="{Binding SegmentUsesPalette}">
-          <TextBlock Classes="hint" Margin="0,8,0,2" Text="Palette" />
-          <!-- The pencil sits on the row rather than under it, the way it does beside a segment
-               name, and only for a palette somebody here made: the firmware's own are the same on
-               every box and nobody can change them. -->
-          <Grid ColumnDefinitions="*,6,Auto">
-          <!-- The gradient at a size worth comparing against another one, and a grid behind it
-               rather than a drop-down: a palette is told apart by looking at it, and seventy of
-               them a dozen at a time is not looking. -->
-          <Button Grid.Column="0" Click="OnPickPalette"
-                  AutomationProperties.AutomationId="SegmentPalette"
-                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                  Padding="8,6">
-            <DockPanel>
-              <TextBlock DockPanel.Dock="Right" Text="&#xE70D;" FontSize="11" Margin="8,0,2,0"
-                         VerticalAlignment="Center" Opacity="0.7"
-                         FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
-              <Border Width="140" Height="34" CornerRadius="3" VerticalAlignment="Center"
-                      Background="{Binding SegmentPaletteGradient}"
-                      BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1" />
-              <TextBlock Margin="10,0,0,0" VerticalAlignment="Center"
-                         TextTrimming="CharacterEllipsis"
-                         Text="{Binding SegmentPaletteName}" />
-            </DockPanel>
-          </Button>
-
-            <Button Grid.Column="2" Padding="7,3" VerticalAlignment="Center"
-                    Command="{Binding EditPalettesCommand}"
-                    IsVisible="{Binding SegmentPaletteIsCustom}"
-                    ToolTip.Tip="Edit this palette"
-                    AutomationProperties.AutomationId="EditPalettes">
-              <TextBlock Text="&#x270E;" FontSize="13" />
-            </Button>
-          </Grid>
+          <!-- A sequence of colors repeated along the run, black for dark, each color drawn with the
+               effect on its own bulbs. On the controller each color is a spaced segment of its own
+               over the run, so they twinkle independently while the order holds. -->
+          <StackPanel IsVisible="{Binding SegmentPattern}" Spacing="4" Margin="0,0,0,6">
+            <ItemsControl ItemsSource="{Binding SegmentPatternColors}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <WrapPanel Orientation="Horizontal" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:SegmentColorSlot">
+                  <Button Padding="6,4" VerticalAlignment="Center" Margin="0,0,8,6"
+                          AutomationProperties.AutomationId="SegmentPatternColor"
+                          Command="{Binding PickCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <Border Width="22" Height="22" CornerRadius="4"
+                              Background="{Binding Brush}"
+                              BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1" />
+                      <TextBlock Text="{Binding Label}" VerticalAlignment="Center" />
+                    </StackPanel>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button Content="Add a step" Command="{Binding AddPatternStepCommand}"
+                      AutomationProperties.AutomationId="AddPatternStep" />
+              <Button Content="Remove the last step" Command="{Binding RemovePatternStepCommand}"
+                      AutomationProperties.AutomationId="RemovePatternStep" />
+            </StackPanel>
+            <TextBlock Classes="hint" FontStyle="Italic" TextWrapping="Wrap"
+                       Text="{Binding SegmentPatternSummary}" />
           </StackPanel>
 
-          <!-- Under the effect's own names for them. Fire 2012 calls these "Cooling" and "Spark
-               rate", which say what moving them does; an effect that ignores one does not get it. -->
-          <StackPanel IsVisible="{Binding SegmentUsesSpeed}" Margin="0,8,0,0">
+          <!-- The whole of what WLED can do to lay a segment along a strip. The two buttons cover
+               nearly every split anybody wants; the boxes are for the rest. -->
+          <StackPanel IsVisible="{Binding SegmentIsSplit}" Spacing="6">
+            <TextBlock Classes="hint" Text="Split evenly into" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <NumericUpDown Value="{Binding SplitCount}" Minimum="2" Maximum="{Binding SplitCountLimit}"
+                             Increment="1" FormatString="0" Width="110"
+                             AutomationProperties.AutomationId="SplitCount" />
+              <Button Content="{Binding PiecesLabel}" Command="{Binding SplitInPiecesCommand}"
+                      VerticalAlignment="Stretch" VerticalContentAlignment="Center"
+                      AutomationProperties.AutomationId="SplitInPieces" />
+              <Button Content="{Binding TurnsLabel}" Command="{Binding SplitInTurnsCommand}"
+                      VerticalAlignment="Stretch" VerticalContentAlignment="Center"
+                      AutomationProperties.AutomationId="SplitInTurns" />
+            </StackPanel>
+
+            <TextBlock Classes="heading" Margin="0,12,0,2" Text="{Binding SplitPartHeading}" />
+
+            <Grid ColumnDefinitions="Auto,12,120,12,Auto,12,120,*" RowDefinitions="Auto,8,Auto,8,Auto">
+              <TextBlock Classes="field" Text="From LED" />
+              <NumericUpDown Grid.Column="2" Value="{Binding SplitFirst}" Minimum="1"
+                             Maximum="{Binding SplitLeds}" Increment="1" FormatString="0"
+                             AutomationProperties.AutomationId="SplitFirst" />
+              <TextBlock Classes="field" Grid.Column="4" Text="to" />
+              <NumericUpDown Grid.Column="6" Value="{Binding SplitLast}" Minimum="1"
+                             Maximum="{Binding SplitLeds}" Increment="1" FormatString="0"
+                             AutomationProperties.AutomationId="SplitLast" />
+
+              <TextBlock Classes="field" Grid.Row="2" Text="Use" />
+              <NumericUpDown Grid.Row="2" Grid.Column="2" Value="{Binding SplitUse}" Minimum="1"
+                             Maximum="255" Increment="1" FormatString="0"
+                             AutomationProperties.AutomationId="SplitUse" />
+              <TextBlock Classes="field" Grid.Row="2" Grid.Column="4" Text="then skip" />
+              <NumericUpDown Grid.Row="2" Grid.Column="6" Value="{Binding SplitSkip}" Minimum="0"
+                             Maximum="255" Increment="1" FormatString="0"
+                             AutomationProperties.AutomationId="SplitSkip" />
+
+              <TextBlock Classes="field" Grid.Row="4" Text="Shift by" />
+              <NumericUpDown Grid.Row="4" Grid.Column="2" Value="{Binding SplitShift}" Minimum="0"
+                             Maximum="{Binding SplitLeds}" Increment="1" FormatString="0"
+                             AutomationProperties.AutomationId="SplitShift" />
+            </Grid>
+            <TextBlock Classes="hint"
+                       Text="Using more than 1 makes each group act as one wide light. Shifting moves the picture along, and what runs off the end comes back at the start." />
+
+            <CheckBox Content="Run backwards" IsChecked="{Binding SplitBackwards, Mode=TwoWay}"
+                      AutomationProperties.AutomationId="SplitBackwards" />
+            <CheckBox Content="Mirror: both halves the same, meeting in the middle"
+                      IsChecked="{Binding SplitMirror, Mode=TwoWay}"
+                      AutomationProperties.AutomationId="SplitMirror" />
+
             <DockPanel>
               <TextBlock Classes="hint" DockPanel.Dock="Left" VerticalAlignment="Center"
-                         Text="{Binding SegmentSpeedLabel}" Margin="0,0,8,0" />
-              <TextBlock Classes="hint" DockPanel.Dock="Right" Width="30"
+                         Text="Brightness" Margin="0,0,8,0" />
+              <TextBlock Classes="hint" DockPanel.Dock="Right" Width="40"
                          TextAlignment="Right" VerticalAlignment="Center"
-                         Text="{Binding SegmentSpeed, StringFormat={}{0:0}}" />
-              <Slider Minimum="0" Maximum="255"
-                      AutomationProperties.AutomationId="SegmentSpeed"
-                      Value="{Binding SegmentSpeed, Mode=TwoWay}" />
+                         Text="{Binding SplitBrightness, StringFormat={}{0:0}%}" />
+              <Slider Minimum="1" Maximum="100"
+                      AutomationProperties.AutomationId="SplitBrightness"
+                      Value="{Binding SplitBrightness, Mode=TwoWay}" />
             </DockPanel>
           </StackPanel>
-
-          <StackPanel IsVisible="{Binding SegmentUsesIntensity}">
-            <DockPanel>
-              <TextBlock Classes="hint" DockPanel.Dock="Left" VerticalAlignment="Center"
-                         Text="{Binding SegmentIntensityLabel}" Margin="0,0,8,0" />
-              <TextBlock Classes="hint" DockPanel.Dock="Right" Width="30"
-                         TextAlignment="Right" VerticalAlignment="Center"
-                         Text="{Binding SegmentIntensity, StringFormat={}{0:0}}" />
-              <Slider Minimum="0" Maximum="255"
-                      AutomationProperties.AutomationId="SegmentIntensity"
-                      Value="{Binding SegmentIntensity, Mode=TwoWay}" />
-            </DockPanel>
-          </StackPanel>
-
-          <!-- The three the firmware gives every effect on top of speed and intensity, under the
-               names the effect gives them. Parsed out of the metadata for months and shown to
-               nobody, which left any effect whose character lives in one of them half reachable:
-               Palette's whole behaviour is in a tick box called Animate Shift. -->
-          <ItemsControl ItemsSource="{Binding SegmentKnobs}">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="vm:SegmentKnob">
-                <StackPanel Margin="0,8,0,0">
-                  <DockPanel>
-                    <TextBlock Classes="hint" DockPanel.Dock="Left" VerticalAlignment="Center"
-                               Text="{Binding Label}" Margin="0,0,8,0" />
-                    <TextBlock Classes="hint" DockPanel.Dock="Right" Width="30"
-                               TextAlignment="Right" VerticalAlignment="Center"
-                               Text="{Binding Value, StringFormat={}{0:0}}" />
-                    <Slider Minimum="0" Maximum="255"
-                            AutomationProperties.AutomationId="SegmentKnob"
-                            Value="{Binding Value, Mode=TwoWay}" />
-                  </DockPanel>
-                </StackPanel>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-
-          <ItemsControl ItemsSource="{Binding SegmentSwitches}" Margin="0,6,0,0">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="vm:SegmentSwitch">
-                <CheckBox Content="{Binding Label}" Margin="0,0,0,2"
-                          AutomationProperties.AutomationId="SegmentSwitch"
-                          IsChecked="{Binding On, Mode=TwoWay}" />
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
 
           <!-- Naming is a promotion, not a requirement: most segments in most scenes are one-offs.
                It is in here because a look is one segment's appearance, and the segment it is taken
@@ -274,7 +330,7 @@
           <TextBlock Classes="heading" Text="Looks" />
 
           <TextBlock Classes="hint"
-                     Text="A look is a named way for one segment to look — its effect, palette, speed and colors, written down once. Use it on as many segments and in as many scenes as you like; change it here and all of them follow." />
+                     Text="A look is a named way for one stretch to look — its effect, palette, speed and colors, written down once. Use it on as many stretches and in as many scenes as you like; change it here and all of them follow." />
 
           <!-- Dead until there is something in it. An empty picker that still invites a click
                says there is a list behind it and that you have failed to open it. -->
@@ -287,7 +343,7 @@
                     HorizontalAlignment="Stretch"
                     Margin="0,6,0,6" />
 
-          <Button Classes="block" Content="Write this segment down as a look"
+          <Button Classes="block" Content="Write this stretch down as a look"
                   Command="{Binding NameThisLookCommand}" />
 
           <StackPanel Spacing="8" Margin="0,8,0,0"
@@ -298,8 +354,8 @@
             <TextBlock Classes="hint" Text="{Binding SelectedLook.Reach}" />
 
             <StackPanel Orientation="Horizontal" Spacing="8">
-              <Button Content="Put it on this segment" Command="{Binding ApplyLookCommand}" />
-              <Button Content="Take it from this segment" Command="{Binding UpdateLookCommand}" />
+              <Button Content="Put it on this stretch" Command="{Binding ApplyLookCommand}" />
+              <Button Content="Take it from this stretch" Command="{Binding UpdateLookCommand}" />
               <Button Content="Rename" AutomationProperties.AutomationId="LookRename"
                       Command="{Binding RenameLookCommand}" />
               <Button Content="Remove" Command="{Binding DeleteLookCommand}" />
@@ -308,6 +364,211 @@
 
         </StackPanel>
       </ScrollViewer>
+
+      <ScrollViewer Grid.Column="2" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Spacing="4" Margin="0,0,12,0">
+
+          <TextBlock Classes="heading" Margin="0,0,0,2" Text="{Binding EffectHeading}"
+                     IsVisible="{Binding !SegmentOwnColors}" />
+
+          <!-- The effect and everything it reads, gone while each LED has its own color: the run is
+               frozen on the controller, so none of them would reach it. -->
+          <StackPanel Spacing="4" IsVisible="{Binding !SegmentOwnColors}">
+            <!-- First of the three, because it decides the other two. The color boxes are
+                 whichever slots this effect reads and the palette picker is there only if it reads
+                 one, so both of them appear, disappear and change their labels when this changes -
+                 and a control that rearranges the things above it is read as having gone wrong. -->
+            <TextBlock Classes="hint" Margin="0,4,0,2" Text="Effect" />
+            <!-- A stamp of what that effect does on this segment, drawn the same way the preview
+                 above is: the segment across, a few recent frames down. "Chunchun" is not a
+                 description and neither is "Phased Noise", and the list is 187 of them - which is
+                 why this opens a grid rather than dropping one line at a time. -->
+            <Button Click="OnPickEffect"
+                    AutomationProperties.AutomationId="SegmentEffect"
+                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                    Padding="8,6">
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Right" Text="&#xE70D;" FontSize="11" Margin="8,0,2,0"
+                           VerticalAlignment="Center" Opacity="0.7"
+                           FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
+                <Border Width="140" Height="34" CornerRadius="3" ClipToBounds="True"
+                        VerticalAlignment="Center"
+                        BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1">
+                  <Image Source="{Binding SegmentEffectPreview}" Stretch="Fill"
+                         RenderOptions.BitmapInterpolationMode="None" />
+                </Border>
+                <TextBlock Margin="10,0,0,0" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis"
+                           Text="{Binding SegmentEffectName}" />
+              </DockPanel>
+            </Button>
+
+            <!-- One box per color slot the effect actually reads, named the way the effect names it.
+                 A single box called "Color" was wrong twice over: most effects read more than one
+                 slot - Aurora reads three, Two Dots reads two and a background - and a good third of
+                 them read none at all. -->
+            <ItemsControl ItemsSource="{Binding SegmentColors}" Margin="0,10,0,0"
+                          IsVisible="{Binding SegmentShowsColorBoxes}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <WrapPanel Orientation="Horizontal" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:SegmentColorSlot">
+                  <!-- A window rather than a flyout hanging off the swatch. A flyout has no OK and
+                       no Cancel: it applies as you drag and closes when you click elsewhere, so there
+                       was no way to try a color and decide against it. -->
+                  <Button Padding="6,4" VerticalAlignment="Center" Margin="0,0,8,6"
+                          AutomationProperties.AutomationId="SegmentColor"
+                          Command="{Binding PickCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <Border Width="22" Height="22" CornerRadius="4"
+                              Background="{Binding Brush}"
+                              BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1" />
+                      <TextBlock Text="{Binding Label}" VerticalAlignment="Center" />
+                    </StackPanel>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <TextBlock Classes="hint" FontStyle="Italic" Margin="0,2,0,0"
+                       Text="{Binding SegmentColorNote}"
+                       IsVisible="{Binding SegmentColorNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+            <!-- For the effects that take a background and then all but hide it, so the box does not
+                 look broken. -->
+            <TextBlock Classes="hint" FontStyle="Italic" Margin="0,2,0,0"
+                       AutomationProperties.AutomationId="SegmentBackgroundNote"
+                       Text="{Binding SegmentBackgroundNote}"
+                       IsVisible="{Binding SegmentBackgroundNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+            <!-- Gone rather than greyed, when the effect ignores it. A disabled picker showing a
+                 palette the effect never reads, under a line saying so, is the app arguing with
+                 itself in front of the reader; the color boxes for a slot nothing reads are not
+                 drawn either, and this is the same rule. Which is which comes from the port where
+                 there is one and from the controller's own fxdata otherwise. -->
+            <StackPanel IsVisible="{Binding SegmentShowsPalette}">
+            <TextBlock Classes="hint" Margin="0,8,0,2" Text="Palette" />
+            <!-- The pencil sits on the row rather than under it, the way it does beside a segment
+                 name, and only for a palette somebody here made: the firmware's own are the same on
+                 every box and nobody can change them. -->
+            <Grid ColumnDefinitions="*,6,Auto">
+            <!-- The gradient at a size worth comparing against another one, and a grid behind it
+                 rather than a drop-down: a palette is told apart by looking at it, and seventy of
+                 them a dozen at a time is not looking. -->
+            <Button Grid.Column="0" Click="OnPickPalette"
+                    AutomationProperties.AutomationId="SegmentPalette"
+                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                    Padding="8,6">
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Right" Text="&#xE70D;" FontSize="11" Margin="8,0,2,0"
+                           VerticalAlignment="Center" Opacity="0.7"
+                           FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
+                <Border Width="140" Height="34" CornerRadius="3" VerticalAlignment="Center"
+                        Background="{Binding SegmentPaletteGradient}"
+                        BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1" />
+                <TextBlock Margin="10,0,0,0" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis"
+                           Text="{Binding SegmentPaletteName}" />
+              </DockPanel>
+            </Button>
+
+              <Button Grid.Column="2" Padding="7,3" VerticalAlignment="Center"
+                      Command="{Binding EditPalettesCommand}"
+                      IsVisible="{Binding SegmentPaletteIsCustom}"
+                      ToolTip.Tip="Edit this palette"
+                      AutomationProperties.AutomationId="EditPalettes">
+                <TextBlock Text="&#x270E;" FontSize="13" />
+              </Button>
+            </Grid>
+            </StackPanel>
+
+            <!-- Under the effect's own names for them. Fire 2012 calls these "Cooling" and "Spark
+                 rate", which say what moving them does; an effect that ignores one does not get it. -->
+            <StackPanel IsVisible="{Binding SegmentUsesSpeed}" Margin="0,8,0,0">
+              <DockPanel>
+                <TextBlock Classes="hint" DockPanel.Dock="Left" VerticalAlignment="Center"
+                           Text="{Binding SegmentSpeedLabel}" Margin="0,0,8,0" />
+                <TextBlock Classes="hint" DockPanel.Dock="Right" Width="30"
+                           TextAlignment="Right" VerticalAlignment="Center"
+                           Text="{Binding SegmentSpeed, StringFormat={}{0:0}}" />
+                <Slider Minimum="0" Maximum="255"
+                        AutomationProperties.AutomationId="SegmentSpeed"
+                        Value="{Binding SegmentSpeed, Mode=TwoWay}" />
+              </DockPanel>
+            </StackPanel>
+
+            <StackPanel IsVisible="{Binding SegmentUsesIntensity}">
+              <DockPanel>
+                <TextBlock Classes="hint" DockPanel.Dock="Left" VerticalAlignment="Center"
+                           Text="{Binding SegmentIntensityLabel}" Margin="0,0,8,0" />
+                <TextBlock Classes="hint" DockPanel.Dock="Right" Width="30"
+                           TextAlignment="Right" VerticalAlignment="Center"
+                           Text="{Binding SegmentIntensity, StringFormat={}{0:0}}" />
+                <Slider Minimum="0" Maximum="255"
+                        AutomationProperties.AutomationId="SegmentIntensity"
+                        Value="{Binding SegmentIntensity, Mode=TwoWay}" />
+              </DockPanel>
+            </StackPanel>
+
+            <!-- The three the firmware gives every effect on top of speed and intensity, under the
+                 names the effect gives them. Parsed out of the metadata for months and shown to
+                 nobody, which left any effect whose character lives in one of them half reachable:
+                 Palette's whole behaviour is in a tick box called Animate Shift. -->
+            <ItemsControl ItemsSource="{Binding SegmentKnobs}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:SegmentKnob">
+                  <StackPanel Margin="0,8,0,0">
+                    <DockPanel>
+                      <TextBlock Classes="hint" DockPanel.Dock="Left" VerticalAlignment="Center"
+                                 Text="{Binding Label}" Margin="0,0,8,0" />
+                      <TextBlock Classes="hint" DockPanel.Dock="Right" Width="30"
+                                 TextAlignment="Right" VerticalAlignment="Center"
+                                 Text="{Binding Value, StringFormat={}{0:0}}" />
+                      <Slider Minimum="0" Maximum="255"
+                              AutomationProperties.AutomationId="SegmentKnob"
+                              Value="{Binding Value, Mode=TwoWay}" />
+                    </DockPanel>
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <ItemsControl ItemsSource="{Binding SegmentSwitches}" Margin="0,6,0,0">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:SegmentSwitch">
+                  <StackPanel Margin="0,0,0,4">
+                    <CheckBox Content="{Binding Label}" Margin="0,0,0,2"
+                              AutomationProperties.AutomationId="SegmentSwitch"
+                              IsChecked="{Binding On, Mode=TwoWay}" />
+                    <!-- Under the box rather than in a tooltip: a word like "Overlay" gives nothing
+                         to go on, and a tooltip is only found by somebody already suspicious. -->
+                    <TextBlock Classes="hint" FontStyle="Italic" TextWrapping="Wrap"
+                               Margin="32,0,0,0"
+                               AutomationProperties.AutomationId="SegmentSwitchHint"
+                               Text="{Binding Hint}" IsVisible="{Binding HasHint}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+
+          <!-- Not a simulation of the effect: the effect itself, on the house. WLED can take its
+               audio from the network instead of a microphone, so this sends the controller a kick,
+               a bass line and a hat, and the run does what it would do to music. -->
+          <StackPanel IsVisible="{Binding SegmentFollowsSound}" Margin="0,0,0,4">
+            <CheckBox Content="Play music to the house"
+                      AutomationProperties.AutomationId="SimulateSound"
+                      IsChecked="{Binding SimulateSound}" />
+            <TextBlock Classes="hint" FontStyle="Italic" Margin="22,0,0,0" TextWrapping="Wrap"
+                       Text="Neither controller has a microphone, so these effects sit still. This sends one invented music over the network and lets it run properly. The strip above cannot show it; the house can." />
+          </StackPanel>
+
+        </StackPanel>
+      </ScrollViewer>
+      </Grid>
 
     </DockPanel>
   </Border>

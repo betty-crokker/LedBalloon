@@ -1,0 +1,194 @@
+using LedBalloon.Core.Effects;
+using LedBalloon.Core.Layout;
+using LedBalloon.Core.Models;
+using Xunit;
+
+namespace LedBalloon.Core.Tests;
+
+/// <summary>
+/// A repeating pattern of colors along a run, each color twinkling on its own.
+/// <para>
+/// WLED has no such thing, so it is built from what WLED 0.15.3 does have: the run itself solid
+/// black, and over it one segment per color with grouping 1 and spacing one less than the pattern's
+/// length, starting at that color's place. Segments draw lowest id first and a spaced one never
+/// touches its gaps, so the black shows between. New segments go on the end of WLED's list
+/// whatever id is asked for, and a preset leaves unmentioned segments alone - so the layers are
+/// numbered straight after the project's own, and every other scene on that controller clears them.
+/// </para>
+/// </summary>
+[Collection(EngineCollection.Name)]
+public class ARepeatingPatternIsLayeredTests
+{
+    private const string South = "south";
+    private const string North = "north";
+
+    [Fact]
+    public void Each_color_is_a_spaced_segment_over_a_black_run()
+    {
+        (LedBalloonProject project, Scene pattern, _) = House();
+
+        WledState state = SceneResolver.ResolveFor(project, pattern, South);
+
+        WledSegment roof = state.Segments!.Single(s => s.Id == 1);
+
+        // Glitter with Overlay ticked and no sparkles: what is left running if the power is switched
+        // off and on, which thaws it, and it draws nothing over the colors.
+        Assert.Equal((87, true, 0), (roof.Effect!.Value, roof.Option2!.Value, roof.Intensity!.Value));
+        Assert.Equal(RgbColor.Black, roof.PrimaryColor);
+        Assert.True(roof.On);
+
+        WledSegment red = state.Segments!.Single(s => s.Id == 2);
+        WledSegment green = state.Segments!.Single(s => s.Id == 3);
+
+        Assert.Equal((11, 30, 1, 3), (red.Start!.Value, red.Stop!.Value, red.Grouping!.Value, red.Spacing!.Value));
+        Assert.Equal(new RgbColor(255, 0, 0), red.PrimaryColor);
+        Assert.Equal(74, red.Effect);
+        Assert.Equal(13, green.Start);
+        Assert.Equal(new RgbColor(0, 255, 0), green.PrimaryColor);
+    }
+
+    /// <summary>
+    /// Found on South: with the run underneath left as a running Solid, the roofline stayed dark.
+    /// WLED redraws Solid every frame, and Colortwinkles reads its last frame back from the very
+    /// pixels the run had just painted black. An empty "i" paints it once and freezes it.
+    /// </summary>
+    [Fact]
+    public void The_run_underneath_is_painted_once_and_frozen()
+    {
+        (LedBalloonProject project, Scene pattern, _) = House();
+
+        WledSegment roof = SceneResolver.ResolveFor(project, pattern, South).Segments!.Single(s => s.Id == 1);
+
+        Assert.Equal(false, roof.Frozen);
+        Assert.NotNull(roof.Individual);
+        Assert.Empty(roof.Individual!);
+    }
+
+    [Fact]
+    public void Another_scene_thaws_the_run_the_pattern_froze()
+    {
+        (LedBalloonProject project, _, Scene plain) = House();
+
+        WledSegment roof = SceneResolver.ResolveFor(project, plain, South).Segments!.Single(s => s.Id == 1);
+
+        Assert.Equal(false, roof.Frozen);
+        Assert.Equal(9, roof.Effect);
+    }
+
+    [Fact]
+    public void Every_color_is_drawn_on_color_one_whatever_palette_the_scene_has()
+    {
+        (LedBalloonProject project, Scene pattern, _) = House();
+        pattern.Segments["roof"].Palette = 11; // Rainbow
+
+        WledState state = SceneResolver.ResolveFor(project, pattern, South);
+
+        Assert.All(state.Segments!.Where(s => s.Id >= 2), layer => Assert.Equal(SceneResolver.ColorOnePalette, layer.Palette));
+    }
+
+    [Fact]
+    public void Every_other_scene_on_that_controller_clears_the_layers()
+    {
+        (LedBalloonProject project, _, Scene plain) = House();
+
+        WledState state = SceneResolver.ResolveFor(project, plain, South);
+
+        Assert.Equal([0, 0], state.Segments!.Where(s => s.Id >= 2).Select(s => s.Stop!.Value));
+        Assert.Equal(4, state.Segments!.Count);
+    }
+
+    [Fact]
+    public void A_controller_with_no_pattern_anywhere_is_left_as_it_was()
+    {
+        (LedBalloonProject project, Scene pattern, _) = House();
+
+        WledState state = SceneResolver.ResolveFor(project, pattern, North);
+
+        Assert.Single(state.Segments!);
+    }
+
+    [Fact]
+    public void A_reversed_run_counts_the_pattern_from_its_far_end()
+    {
+        (LedBalloonProject project, Scene pattern, _) = House();
+        project.Segments.Single(s => s.Id == "roof").Reverse = true;
+
+        WledState state = SceneResolver.ResolveFor(project, pattern, South);
+
+        // Counted from the end its effects start from, whichever end of the strip that is.
+        WledSegment red = state.Segments!.Single(s => s.Id == 2);
+        Segment roof = project.Segments.Single(s => s.Id == "roof");
+        Assert.Equal([1, 5, 9, 13, 17], SplitGeometry.Covers(roof, red).SelectMany(leds => leds));
+        Assert.Equal((10, 29, true), (red.Start!.Value, red.Stop!.Value, red.Reverse!.Value));
+    }
+
+    [Fact]
+    public void The_preset_carries_the_layers()
+    {
+        (LedBalloonProject project, Scene pattern, _) = House();
+
+        WledPreset preset = ScenePublisher.BuildFor(project, pattern, South);
+
+        Assert.Contains(preset.Segments!, s => s.Id == 3 && s.Spacing == 3);
+    }
+
+    [Fact]
+    public void The_preview_lights_only_the_pattern_positions()
+    {
+        (LedBalloonProject project, Scene pattern, _) = House();
+        pattern.Segments["roof"].Effect = 0;
+        pattern.Segments["roof"].Palette = 0;
+
+        WledSegment roof = SceneResolver.ResolveFor(project, pattern, South).Segments!.Single(s => s.Id == 1);
+
+        EffectSimulation? simulation = EffectLibrary.Simulate(roof, 20, ["Solid"], null);
+        if (simulation is null)
+        {
+            // The native engine is not beside this build; there is nothing to draw with.
+            Assert.False(EffectLibrary.UsingEngine);
+            return;
+        }
+
+        RgbColor[] pixels = simulation.Segment.Pixels;
+        Assert.Equal(RgbColor.Black, pixels[0]);
+        Assert.Equal(new RgbColor(255, 0, 0), pixels[1]);
+        Assert.Equal(RgbColor.Black, pixels[2]);
+        Assert.Equal(new RgbColor(0, 255, 0), pixels[3]);
+        Assert.Equal(new RgbColor(255, 0, 0), pixels[5]);
+    }
+
+    private static (LedBalloonProject Project, Scene Pattern, Scene Plain) House()
+    {
+        var project = new LedBalloonProject
+        {
+            Controllers =
+            [
+                new ControllerRef { Key = South, Name = "South" },
+                new ControllerRef { Key = North, Name = "North" },
+            ],
+            Segments =
+            [
+                new Segment { Id = "porch", Name = "Porch", ControllerKey = South, Output = 1, Count = 10, SegmentId = 0 },
+                new Segment { Id = "roof", Name = "Roofline", ControllerKey = South, Output = 1, Count = 20, SegmentId = 1 },
+                new Segment { Id = "rail", Name = "Rail", ControllerKey = North, Output = 1, Count = 7, SegmentId = 0 },
+            ],
+        };
+        project.Reflow(South);
+
+        var pattern = new Scene { Name = "Pattern", On = true };
+        pattern.Segments["roof"] = new SceneEntry
+        {
+            Effect = 74,
+            Palette = 2,
+            Pattern = ["#000000", "#FF0000", "#000000", "#00FF00"],
+        };
+
+        var plain = new Scene { Name = "Plain", On = true };
+        plain.Segments["roof"] = new SceneEntry { Effect = 9 };
+
+        project.Scenes.Add(pattern);
+        project.Scenes.Add(plain);
+
+        return (project, pattern, plain);
+    }
+}

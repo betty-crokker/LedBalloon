@@ -53,7 +53,7 @@ public class OutputsThatDisagreeAreTidiedTests(UiThreadFixture ui) : IDisposable
         await app.LoadProjectCommand.ExecuteAsync(null);
 
         Assert.True(app.HasOutputTrouble, app.Status);
-        Assert.Contains("output 2 (GPIO 2) is set up for 30 LEDs with no segments on it", app.OutputTrouble);
+        Assert.Contains("output 2 (GPIO 2) is set up for 30 LEDs with no stretches on it", app.OutputTrouble);
 
         await app.TidyOutputsCommand.ExecuteAsync(null);
 

@@ -77,11 +77,11 @@ public class TidyingTheOutputsTests
         LedBus[] northLower = [new(0, 7, [16], 1, false), new(7, 30, [2], 0, false)];
 
         Assert.Equal(
-            ["output 2 (GPIO 2) is set up for 30 LEDs with no segments on it"],
+            ["output 2 (GPIO 2) is set up for 30 LEDs with no stretches on it"],
             LedOutputWriter.Differences(northLower, [7, 0]));
 
         Assert.Equal(
-            ["output 1 (GPIO 16) is set up for 7 LEDs, but its segments add up to 10"],
+            ["output 1 (GPIO 16) is set up for 7 LEDs, but its stretches add up to 10"],
             LedOutputWriter.Differences([northLower[0]], [10]));
 
         Assert.Empty(LedOutputWriter.Differences([northLower[0]], [7]));

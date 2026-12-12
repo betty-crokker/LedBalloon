@@ -25,7 +25,11 @@ public sealed class AppPreferences
         "LedBalloon",
         "preferences.json");
 
-    /// <summary>Whether changes go straight to the lights. On is the friendlier default.</summary>
+    /// <summary>
+    /// Whether changes went straight to the lights. No longer read: every run now starts with them
+    /// held back, so a file written by an older copy saying "on" does not tick the box. Kept so that
+    /// file still reads, and as the one setting the plumbing here has to carry.
+    /// </summary>
     [JsonPropertyName("liveSync")]
     public bool LiveSync { get; set; } = true;
 

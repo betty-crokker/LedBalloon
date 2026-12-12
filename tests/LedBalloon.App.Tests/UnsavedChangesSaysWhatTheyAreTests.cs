@@ -23,7 +23,7 @@ public class UnsavedChangesSaysWhatTheyAreTests(UiThreadFixture ui) : IDisposabl
 
         app.RefreshUnsavedSummary();
 
-        Assert.Contains("Run 'North Lower 1': 20 → 10 LEDs", app.UnsavedSummary);
+        Assert.Contains("Stretch 'North Lower 1': 20 → 10 LEDs", app.UnsavedSummary);
         return Task.CompletedTask;
     });
 

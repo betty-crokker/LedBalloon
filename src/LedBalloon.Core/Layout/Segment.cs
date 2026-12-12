@@ -26,7 +26,7 @@ public readonly record struct LayoutPoint(double X, double Y);
 /// </summary>
 public sealed class Segment : INotifyPropertyChanged
 {
-    private string _name = "Segment";
+    private string _name = "Stretch";
     private string? _controllerKey;
     private int _start;
     private int _output;

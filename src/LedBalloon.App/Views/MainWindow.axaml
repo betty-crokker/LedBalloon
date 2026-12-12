@@ -129,10 +129,10 @@
           <Button.Flyout>
             <Flyout Placement="TopEdgeAlignedRight">
               <StackPanel Spacing="8" MaxWidth="420">
-                <TextBlock Text="Outputs that don't match the segments" FontWeight="SemiBold" />
+                <TextBlock Text="Outputs that don't match the stretches" FontWeight="SemiBold" />
                 <TextBlock Text="{Binding OutputTrouble}" TextWrapping="Wrap" />
                 <TextBlock Classes="hint" TextWrapping="Wrap"
-                           Text="Fix it sets each output to what its segments add up to, and removes empty outputs at the end of the list. An empty output between two in use is left alone, because removing it would move the segments after it. The lights are put back as they were afterwards." />
+                           Text="Fix it sets each output to what its stretches add up to, and removes empty outputs at the end of the list. An empty output between two in use is left alone, because removing it would move the stretches after it. The lights are put back as they were afterwards." />
                 <Button Content="Fix it" Click="OnTidyOutputs" IsEnabled="{Binding HasOutputTrouble}" HorizontalAlignment="Left" />
               </StackPanel>
             </Flyout>
@@ -270,27 +270,26 @@
               </StackPanel>
             </Button>
 
-            <!-- The control is the sentence. A box labelled "Sync" says what the setting is
-                 called and nothing about what it does, and the two things it decides between are
-                 worth a sentence each; a switch that carries them costs one click to read and one
-                 click to change. Left-aligned content and a minimum width so the row does not jump
-                 as the wording changes under it. -->
-            <ToggleSwitch DockPanel.Dock="Right" Margin="12,0"
-                          IsChecked="{Binding LiveSync}" VerticalAlignment="Center"
-                          MinWidth="330" HorizontalContentAlignment="Left"
-                          OffContent="Editing in the app only"
-                          OnContent="{Binding SyncOnLabel}" />
 
             <!-- Which lights, said out loud. It was "On"/"Off" beside nothing, and a switch with no
                  subject is a switch you have to press to find out about. No brightness beside it:
                  that belongs to a controller, and each has its own slider at the head of its
                  segments - a house-wide one could only set them all to the same number, which is to
                  say it could only destroy the difference between them. -->
-            <ToggleSwitch IsChecked="{Binding MasterOn}"
+            <ToggleSwitch DockPanel.Dock="Left" IsChecked="{Binding MasterOn}"
                           OnContent="The house lights are on"
                           OffContent="The house lights are off"
                           MinWidth="210" HorizontalContentAlignment="Left"
                           VerticalAlignment="Center" />
+
+            <!-- What the house is doing and what the timers do next, beside the switch for its
+                 lights. Down here with the other things about the house rather than in the scene
+                 panel, where it read as part of the scene being edited. -->
+            <TextBlock Classes="hint" VerticalAlignment="Center" Margin="12,0"
+                       AutomationProperties.AutomationId="HouseStatus"
+                       TextTrimming="CharacterEllipsis"
+                       Text="{Binding HouseStatus}"
+                       ToolTip.Tip="{Binding HouseStatus}" />
           </DockPanel>
         </Border>
 
@@ -306,7 +305,7 @@
                     IsVisible="{Binding HasPendingChanges}" />
             <TextBlock Foreground="White" VerticalAlignment="Center" TextWrapping="Wrap"
                        Margin="0,0,12,0">
-              <Run Text="{Binding AppOnlyNotice}" /><Run Text="  Tick Sync to put it there." />
+              <Run Text="{Binding AppOnlyNotice}" /><Run Text="  Press Show on the house to put it there." />
             </TextBlock>
           </DockPanel>
         </Border>
@@ -331,110 +330,116 @@
           </DockPanel>
         </Border>
 
-        <!-- Color and presets. Wider than the setup sidebar, because a preset needs describing
-             and the photo only has to be big enough to read. -->
-        <Border DockPanel.Dock="Right" Width="420" Padding="14"
+        <!-- The scene editor. Wide enough that each segment is one line - its name, what it shows,
+             and the pencil - so the scene's segments start right under the picker rather than a
+             screen further down. -->
+        <Border DockPanel.Dock="Right" Width="600" Padding="14"
                 Background="{DynamicResource PanelBackground}"
                 BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1,0,0,0">
           <ScrollViewer HorizontalScrollBarVisibility="Disabled">
             <StackPanel Spacing="8">
 
-              <!-- This screen is a scene editor, so the scene being edited is the first thing on it
-                   and the picker is the heading. There is always one: whatever the house is showing,
-                   named if it has been written down and not if it has not.
-                   The picker rather than a title above it, because a title would be the name a
-                   second time, and the picker is the one of the two that can also change it. -->
-              <StackPanel Orientation="Horizontal" Spacing="8">
-                <TextBlock Classes="panelTitle" Text="Scene:" VerticalAlignment="Center" />
-                <!-- Italic for the house, upright for a scene. The first row of this list is not
-                     a name somebody chose, it is a description of the thing that has no name yet,
-                     and sitting in the same column as the named ones it read like one of them. -->
+              <!-- What is being edited, and everything that can be done to it, in one row. What the
+                   house is doing is not here: it is in the bar at the bottom, because the house and
+                   the scene being edited are two different things. -->
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Left" Text="Editing scene" FontWeight="SemiBold"
+                           FontSize="16" VerticalAlignment="Center" Margin="0,0,10,0" />
+
+                <!-- New, copy, rename and remove, behind one button. They are used now and then;
+                     the segments are used all the time and should not be a screen away. -->
+                <Button DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,4"
+                        AutomationProperties.AutomationId="SceneMenu"
+                        ToolTip.Tip="New scene, rename, remove"
+                        VerticalAlignment="Stretch">
+                  <TextBlock Text="&#x22EF;" FontSize="16" VerticalAlignment="Center" />
+                  <Button.Flyout>
+                    <MenuFlyout Placement="BottomEdgeAlignedRight">
+                      <MenuItem Header="New scene from what's on the house now…"
+                                AutomationProperties.AutomationId="NewSceneFromHouse"
+                                Command="{Binding NewSceneCommand}" />
+                      <MenuItem Header="{Binding CopySceneLabel}"
+                                AutomationProperties.AutomationId="NewSceneCopy"
+                                IsVisible="{Binding SceneIsOwn}"
+                                Command="{Binding NewSceneCopyCommand}" />
+                      <MenuItem Header="New scene with everything off…"
+                                AutomationProperties.AutomationId="NewSceneDark"
+                                Command="{Binding NewSceneDarkCommand}" />
+                      <Separator IsVisible="{Binding SceneIsOwn}" />
+                      <MenuItem Header="Rename…" Command="{Binding RenameSceneCommand}"
+                                IsVisible="{Binding SceneIsOwn}" />
+                      <MenuItem Header="Remove…" Command="{Binding DeleteSceneCommand}"
+                                IsVisible="{Binding SceneIsOwn}" />
+                    </MenuFlyout>
+                  </Button.Flyout>
+                </Button>
+
+                <!-- The timers that will put this scene on, or take it off, as a mark beside it
+                     rather than two lines between the picker and the segments. E787 is the
+                     calendar Windows uses, the same as on the Schedule button. -->
+                <TextBlock DockPanel.Dock="Right" Text="&#xE787;" FontSize="15"
+                           FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                           Foreground="#C9821B" VerticalAlignment="Center" Margin="8,0,2,0"
+                           ToolTip.Tip="{Binding SceneTimerNote}"
+                           IsVisible="{Binding SceneTimerNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+                <!-- Scenes and nothing else; with none open it says to choose one. -->
                 <ComboBox ItemsSource="{Binding Scenes}"
                  AutomationProperties.AutomationId="SceneList"
                           SelectedItem="{Binding SelectedScene}"
-                          PlaceholderText="The house as it is now"
-                          HorizontalAlignment="Stretch" Width="300">
+                          PlaceholderText="Choose a scene to edit"
+                          HorizontalAlignment="Stretch">
                   <ComboBox.ItemTemplate>
                     <DataTemplate x:DataType="vm:SceneRow">
-                      <TextBlock Text="{Binding Name}" FontStyle="{Binding NameStyle}"
-                                 TextTrimming="CharacterEllipsis" />
+                      <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
                     </DataTemplate>
                   </ComboBox.ItemTemplate>
                 </ComboBox>
+              </DockPanel>
+
+              <!-- How the scene reaches the house, in one row. The button says whether it is there
+                   already; the checkbox is the Sync switch that used to sit in the bottom bar. -->
+              <StackPanel Orientation="Horizontal" Spacing="12" IsVisible="{Binding SceneIsSaved}">
+                <Button Content="{Binding ShowOnTheHouseLabel}"
+                        AutomationProperties.AutomationId="ShowOnTheHouse"
+                        ToolTip.Tip="{Binding SceneState}"
+                        Command="{Binding ShowOnTheHouseCommand}" />
+                <CheckBox Content="Show every change on the house as I make it"
+                          AutomationProperties.AutomationId="LiveSync"
+                          VerticalAlignment="Center"
+                          IsChecked="{Binding LiveSync}" />
               </StackPanel>
 
-              <TextBlock Classes="hint" TextWrapping="Wrap" Text="{Binding SceneState}" />
+              <!-- With no scene open, the one thing to say is how to get one. -->
+              <TextBlock Classes="hint" TextWrapping="Wrap" Text="{Binding SceneState}"
+                         IsVisible="{Binding !SceneIsSaved}" />
 
-              <!-- The house changes on its own, so say so here rather than letting it look like
-                   the app lost track of what it set. -->
-              <Border Classes="card" Padding="8" Margin="0,4,0,0"
-                      IsVisible="{Binding ScheduleNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                <TextBlock Classes="hint" Text="{Binding ScheduleNotice}" />
-              </Border>
+              <!-- The rest only appears when there is something to say. -->
+              <TextBlock Classes="hint" TextWrapping="Wrap" Text="{Binding SceneOrigin}"
+                         IsVisible="{Binding SceneOrigin, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
 
-              <!-- Naming is the only way work leaves this screen, so it is the first thing on it
-                   and it is always on it. It used to appear only while the house was showing
-                   something not already written down, which is the moment it is most wanted and not
-                   the only one: there was nothing to press to start a scene from cold, and nothing
-                   to press to make a second one like the scene already open. The line above says
-                   whether there is unsaved work; this says what to do about it either way. -->
-              <Button Classes="block" Content="New scene…" Margin="0,4,0,0"
-                      AutomationProperties.AutomationId="NewScene"
-                      Command="{Binding NewSceneCommand}" />
+              <!-- What the layout cannot account for, said before the adopt button rather than
+                   only when it is pressed. -->
+              <ItemsControl ItemsSource="{Binding SceneNotes}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <TextBlock Classes="hint" Margin="0,2" TextWrapping="Wrap"
+                               Foreground="#C9821B" Text="{Binding}" />
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
 
-              <!-- No banner and no buttons for sending: whether this has reached the lights is what
-                   the Sync switch says, in one place, for everything on this panel. -->
-              <!-- Everything a saved scene can have done to it. The house is in that list too now,
-                   and none of this applies to it. -->
-              <StackPanel Spacing="8" IsVisible="{Binding SceneIsSaved}">
-
-                <TextBlock Classes="hint" TextWrapping="Wrap" Text="{Binding SceneOrigin}"
-                           IsVisible="{Binding SceneOrigin, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-
-                <!-- The house's own timetable is invisible from this screen, and this is the screen
-                     where somebody decides what the house looks like. A scene can be chosen and
-                     admired at four while a timer waits to replace it at half past five. -->
+              <!-- Changing a run while a scene is picked changes that scene. This is the way to
+                   start from one and branch instead, and it puts the original back. -->
+              <DockPanel IsVisible="{Binding SceneEdited}">
+                <Button DockPanel.Dock="Right" Content="Keep as a new scene instead"
+                        Command="{Binding SaveSceneAsNewCommand}" Margin="8,0,0,0" />
                 <TextBlock Classes="hint" TextWrapping="Wrap" Foreground="#C9821B"
-                           Text="{Binding SceneTimerNote}"
-                           IsVisible="{Binding SceneTimerNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                           VerticalAlignment="Center"
+                           Text="Changed. Saving writes this over the scene." />
+              </DockPanel>
 
-                <!-- What the layout cannot account for, said before the adopt button rather than
-                     only when it is pressed. -->
-                <ItemsControl ItemsSource="{Binding SceneNotes}">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                      <TextBlock Classes="hint" Margin="0,2" TextWrapping="Wrap"
-                                 Foreground="#C9821B" Text="{Binding}" />
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-
-                <!-- Changing a run while a scene is picked changes that scene. This is the way to
-                     start from one and branch instead, and it puts the original back. -->
-                <StackPanel Spacing="4" IsVisible="{Binding SceneEdited}">
-                  <TextBlock Classes="hint" TextWrapping="Wrap" Foreground="#C9821B"
-                             Text="Changed by hand. Saving writes this over the scene." />
-                  <Button Classes="block" Content="Keep this as a new scene instead"
-                          Command="{Binding SaveSceneAsNewCommand}" />
-                </StackPanel>
-
-                <!-- No "Put it on the house" here. Opening a scene always previews it, so the
-                     strip over the photo always carries that button, and two of them a few
-                     centimetres apart is two chances to wonder whether they do the same thing. -->
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                  <Button Content="Rename" Command="{Binding RenameSceneCommand}"
-                          IsVisible="{Binding SceneIsOwn}" />
-                  <Button Content="Remove" Command="{Binding DeleteSceneCommand}"
-                          IsVisible="{Binding SceneIsOwn}" />
-                </StackPanel>
-
-              </StackPanel>
-
-              <!-- ===== What the scene is doing, segment by segment. These used to appear only
-                   for a saved scene, which left the main screen with nothing to show for the house
-                   in front of you - and then used to disappear while one segment was being edited,
-                   because the editor took the panel over. The editor is a window now, so this is
-                   simply the panel. ===== -->
+              <!-- ===== What the scene is doing, segment by segment. ===== -->
               <StackPanel Spacing="8">
 
               <!-- What the scene actually does, which its name does not tell you. -->
@@ -442,130 +447,54 @@
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="vm:ControllerSegments">
                    <!-- Drawn as a box so that which segments belong to which controller is a thing
-                        you see rather than a thing you work out from the order. It matters more now
-                        that the brightness inside it applies to everything in it and nothing
-                        outside it. -->
+                        you see rather than a thing you work out from the order. The brightness
+                        inside it applies to everything in it and nothing outside it. -->
                    <Border BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1"
-                           CornerRadius="6" Padding="10,8" Margin="0,0,0,12">
+                           CornerRadius="6" Padding="10,6" Margin="0,0,0,10">
                    <StackPanel>
 
-                    <!-- The controller heading carries its own brightness, because that is what
-                         brightness belongs to: a scene is one preset per controller and each one
-                         has its own. Above the segments it governs, so there is nothing to say. -->
-                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Margin="0,0,0,2" />
-
-                    <DockPanel Margin="0,0,0,6">
-                      <TextBlock Classes="hint" DockPanel.Dock="Left" Text="brightness"
-                                 VerticalAlignment="Center" Margin="0,0,8,0" />
-                      <!-- As a proportion. "38" beside a slider says nothing about how dark that
-                           is; 15% says why the photo looks the way it does. -->
-                      <TextBlock Classes="hint" DockPanel.Dock="Right" Width="36"
-                                 TextAlignment="Right" VerticalAlignment="Center"
-                                 Margin="6,0,10,0"
-                                 Text="{Binding Percent}" />
-                      <!-- Disabled rather than explained when the scene does not set it. A
-                           control that cannot do anything should look like one; a sentence saying
-                           so is a second thing to read to learn what the grey already says. -->
-                      <Slider Minimum="0" Maximum="255"
+                    <!-- The controller and its brightness on one line, in the same columns as the
+                         segments under it: a scene is one preset per controller, and each has its
+                         own brightness. -->
+                    <Grid ColumnDefinitions="140,*,44" Margin="0,0,0,4">
+                      <TextBlock Grid.Column="0" Text="{Binding Name}" FontWeight="SemiBold"
+                                 VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                      <!-- Disabled rather than explained when the scene does not set it. -->
+                      <Slider Grid.Column="1" Minimum="0" Maximum="255"
                        AutomationProperties.AutomationId="ControllerBrightness"
+                              ToolTip.Tip="Brightness of everything on this controller"
                               IsEnabled="{Binding SetByTheScene}"
                               Value="{Binding Brightness, Mode=TwoWay}" />
-                    </DockPanel>
+                      <!-- As a proportion: 15% says why the photo looks the way it does. -->
+                      <TextBlock Grid.Column="2" Classes="hint" TextAlignment="Right"
+                                 VerticalAlignment="Center" Text="{Binding Percent}" />
+                    </Grid>
 
                     <!-- The one promise on this screen the hardware cannot keep. Nothing fixes it,
                          so it is said rather than hidden. -->
                     <TextBlock Classes="hint" TextWrapping="Wrap" Foreground="#C9821B"
-                               Margin="0,-2,0,6"
+                               Margin="0,0,0,6"
                                Text="{Binding BrightnessReaches}"
                                IsVisible="{Binding HasBrightnessWarning}" />
 
                     <ItemsControl ItemsSource="{Binding Segments}">
                      <ItemsControl.ItemTemplate>
                       <DataTemplate x:DataType="vm:SceneSegmentRow">
-                    <!-- No box. The controller already draws one round its own segments, and a box
-                         inside a box for every segment turned the panel into a stack of frames with
-                         two lines in each. What separates one segment from the next is its name and
-                         the space above it. -->
-                    <StackPanel Margin="0,0,0,10">
-                      <StackPanel Spacing="4">
+                    <!-- One line: the name, what it shows, and the pencil that changes it. -->
+                    <Grid ColumnDefinitions="140,*,Auto" RowDefinitions="Auto,Auto" MinHeight="30">
 
-                        <DockPanel>
-                          <!-- The pencil is the thing that edits, rather than the name being
-                               secretly a button. Finding the right few pixels of a traced line on
-                               the photograph is the other way to ask and a poor one - Porch is five
-                               LEDs - so this is the reliable one. -->
-                          <Button Classes="icon" DockPanel.Dock="Right"
-                           AutomationProperties.AutomationId="EditSegment"
-                                  Command="{Binding EditCommand}"
-                                  ToolTip.Tip="Change what this segment is showing"
-                                  VerticalAlignment="Center" Margin="6,0,0,0">
-                            <TextBlock Text="&#x270E;" />
-                          </Button>
+                      <TextBlock Grid.Column="0" Text="{Binding Detail.SegmentName}"
+                                 FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"
+                                 TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
 
-                          <TextBlock Text="{Binding Detail.SegmentName}" FontWeight="SemiBold"
-                                     FontSize="12" VerticalAlignment="Center"
-                                     TextTrimming="CharacterEllipsis" />
-                        </DockPanel>
-
-                        <!-- The three things a scene can do about a segment, in one control, because
-                             they are one decision. Off and "not included" look the same on a dark
-                             house and are opposites the rest of the time, so which of them applies
-                             has to be picked rather than inferred from whether anyone got round to
-                             mentioning the segment. Absent while looking at the house, which is not
-                             a scene and so has nothing to decide. -->
-                        <!-- Each row draws what it would put on the segment - its colors, its
-                             effect and how it moves - because that is the question being asked.
-                             A list of names answers it only for somebody who remembers what each
-                             name means, which is why the description used to be repeated
-                             underneath, where it described the selected row and none of the
-                             others. No palette: WLED names them, nothing here lets anybody make
-                             one or name one, so "Custom 0" is a slot number from the firmware. -->
-                        <ComboBox ItemsSource="{Binding Choices}"
-                         AutomationProperties.AutomationId="SegmentRole"
-                                  SelectedItem="{Binding Choice, Mode=TwoWay}"
-                                  IsVisible="{Binding Choosable}"
-                                  HorizontalAlignment="Stretch" Margin="0,2,0,0">
-                          <ComboBox.ItemTemplate>
-                            <DataTemplate x:DataType="vm:SegmentChoice">
-                              <StackPanel Orientation="Horizontal" Spacing="6">
-                                <!-- The palette the effect draws from, sampled the way the photo
-                                     samples it. Most effects take their color from here and ignore
-                                     the slots, so without it most rows carried no color at all. -->
-                                <Border Width="34" Height="14" CornerRadius="3"
-                                        VerticalAlignment="Center"
-                                        Background="{Binding Gradient}"
-                                        BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1"
-                                        IsVisible="{Binding HasGradient}" />
-                                <Border Width="14" Height="14" CornerRadius="3"
-                                        VerticalAlignment="Center"
-                                        Background="{Binding Primary}"
-                                        BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1"
-                                        IsVisible="{Binding HasAppearance}" />
-                                <Border Width="14" Height="14" CornerRadius="3"
-                                        VerticalAlignment="Center"
-                                        Background="{Binding Secondary}"
-                                        BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1"
-                                        IsVisible="{Binding HasSecondary}" />
-                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold"
-                                           VerticalAlignment="Center"
-                                           IsVisible="{Binding HasName}" />
-                                <TextBlock Text="{Binding Description}" VerticalAlignment="Center"
-                                           TextTrimming="CharacterEllipsis" />
-                              </StackPanel>
-                            </DataTemplate>
-                          </ComboBox.ItemTemplate>
-                        </ComboBox>
-
-                        <!-- The house gets no picker, being not a scene, so its cards would have
-                             been a column of bare names. What the picker says in a scene, this
-                             says there - in the same shape, so the two read as one thing. -->
-                        <StackPanel Spacing="4" IsVisible="{Binding !Choosable}">
+                      <Panel Grid.Column="1" VerticalAlignment="Center">
 
                           <!-- Why there is nothing to show, when there is nothing. The list is the
                                house rather than the part of it the controllers happen to be cut
                                for, so a segment with no segment on the box is still a row. -->
                           <TextBlock Classes="hint" FontStyle="Italic"
-                                     TextWrapping="Wrap"
+                                     TextTrimming="CharacterEllipsis"
+                                     ToolTip.Tip="{Binding Detail.Aside}"
                                      Text="{Binding Detail.Aside}"
                                      IsVisible="{Binding Detail.HasAside}" />
 
@@ -574,6 +503,13 @@
 
                           <StackPanel Orientation="Horizontal" Spacing="6"
                                       IsVisible="{Binding Detail.Describes}">
+                            <!-- The palette the effect draws from: most effects take their color
+                                 from here and ignore the slots beside it. -->
+                            <Border Width="34" Height="14" CornerRadius="3"
+                                    VerticalAlignment="Center"
+                                    Background="{Binding Detail.PaletteSwatch}"
+                                    BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1"
+                                    IsVisible="{Binding Detail.PaletteSwatch, Converter={x:Static conv:ObjectConverters.IsNotNull}}" />
                             <Border Width="14" Height="14" CornerRadius="3"
                                     VerticalAlignment="Center"
                                     Background="{Binding Detail.PrimarySwatch}"
@@ -584,19 +520,34 @@
                                     Background="{Binding Detail.SecondarySwatch}"
                                     BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1"
                                     IsVisible="{Binding Detail.HasSecondary}" />
+                            <TextBlock Text="{Binding Detail.LookName}" FontWeight="SemiBold"
+                                       FontSize="12" VerticalAlignment="Center"
+                                       IsVisible="{Binding Detail.WearsLook}" />
                             <TextBlock Classes="hint" VerticalAlignment="Center"
                                        TextTrimming="CharacterEllipsis">
                               <Run Text="{Binding Detail.Effect}" FontWeight="SemiBold" /><Run Text=" · " /><Run Text="{Binding Detail.Motion}" />
                             </TextBlock>
                           </StackPanel>
-                        </StackPanel>
+                      </Panel>
 
-                        <!-- All that is left to say. The row above has the rest of it. -->
-                        <TextBlock Classes="hint" FontStyle="Italic" Opacity="0.55"
-                                   Text="{Binding Detail.Fidelity}"
-                                   IsVisible="{Binding Detail.Fidelity, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                      </StackPanel>
-                    </StackPanel>
+                      <!-- The pencil is the thing that edits, rather than the name being secretly
+                           a button. Finding the right few pixels of a traced line on the photograph
+                           is the other way to ask and a poor one - Porch is five LEDs. -->
+                      <Button Grid.Column="2" Classes="icon"
+                       AutomationProperties.AutomationId="EditSegment"
+                              Command="{Binding EditCommand}"
+                              IsVisible="{Binding CanEdit}"
+                              ToolTip.Tip="Change what this stretch shows in this scene"
+                              VerticalAlignment="Center" Margin="6,0,0,0">
+                        <TextBlock Text="&#x270E;" />
+                      </Button>
+
+                      <!-- All that is left to say, under what it qualifies. -->
+                      <TextBlock Grid.Row="1" Grid.Column="1" Classes="hint" FontStyle="Italic"
+                                 Opacity="0.55" Margin="0,0,0,4"
+                                 Text="{Binding Detail.Fidelity}"
+                                 IsVisible="{Binding Detail.Fidelity, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    </Grid>
                       </DataTemplate>
                      </ItemsControl.ItemTemplate>
                     </ItemsControl>
@@ -676,7 +627,7 @@
                 </Border>
               </StackPanel>
               <TextBlock Classes="hint"
-                         Text="Controllers, segments and where they hang. Saving writes it to every controller and moves their segment boundaries to match." />
+                         Text="Controllers, stretches and where they hang. Saving writes it to every controller and moves their WLED segment boundaries to match." />
             </StackPanel>
           </DockPanel>
         </Border>
@@ -788,9 +739,9 @@
 
                                     <Separator Margin="0,14,0,12" />
 
-                                    <TextBlock Text="Work out its segments" FontWeight="SemiBold" FontSize="12" />
+                                    <TextBlock Text="Work out its stretches" FontWeight="SemiBold" FontSize="12" />
                                     <TextBlock Classes="hint" Margin="0,3,0,6"
-                                               Text="From the wiring: asks the controller how its outputs are wired and makes a segment for each. From the presets: every preset stores its own copy of the segment bounds, so this weighs them against each other and asks about any disagreement. Both replace the segments already here, including the lines traced on the photo." />
+                                               Text="From the wiring: asks the controller how its outputs are wired and makes a stretch for each. From the presets: every preset stores its own copy of the WLED segment bounds, so this weighs them against each other and asks about any disagreement. Both replace the stretches already here, including the lines traced on the photo." />
                                     <Button Classes="block" Content="From its wiring"
                                             Command="{Binding Owner.ImportFromControllerCommand}"
                                             CommandParameter="{Binding}" />
@@ -831,7 +782,7 @@
 
                                   <DockPanel Margin="4,0,0,2">
                                     <Button DockPanel.Dock="Right" Classes="icon"
-                                            ToolTip.Tip="Add a segment to this output"
+                                            ToolTip.Tip="Add a stretch to this output"
                                             Command="{Binding Owner.AddSegmentToOutputCommand}"
                                             CommandParameter="{Binding}">
                                       <TextBlock Text="+" />
@@ -870,14 +821,14 @@
                                                      PointerPressed="OnSegmentDragStart">
 
                                             <Button DockPanel.Dock="Right" Classes="icon"
-                                                    ToolTip.Tip="Remove this segment"
+                                                    ToolTip.Tip="Remove this stretch"
                                                     Command="{Binding Owner.DeleteSegmentCommand}"
                                                     CommandParameter="{Binding}">
                                               <TextBlock Text="&#x1F5D1;" />
                                             </Button>
 
                                             <Button DockPanel.Dock="Right" Classes="icon"
-                                                    ToolTip.Tip="Change this segment"
+                                                    ToolTip.Tip="Change this stretch"
                                                     Command="{Binding Owner.EditSegmentCommand}"
                                                     CommandParameter="{Binding}">
                                               <TextBlock Text="&#x270E;" />
@@ -916,7 +867,7 @@
 
                           <TextBlock Classes="hint" Margin="4,4,0,0"
                                      IsVisible="{Binding !HasRuns}"
-                                     Text="Nothing described on this controller yet. Add a segment below, or use the pencil to read its wiring." />
+                                     Text="Nothing described on this controller yet. Add a stretch below, or use the pencil to read its wiring." />
 
                           <!-- The controller-wide "Add a segment" that used to sit here had to
                                guess which output the new run belonged on. Each output has its own
@@ -1023,7 +974,7 @@
                                 Command="{Binding Owner.CarryOnDrawingCommand}"
                                 IsEnabled="{Binding Segment.HasGeometry}" />
                         <Button Classes="block" Content="Start a separate line"
-                                ToolTip.Tip="Draw another stretch of this same segment somewhere else. The gap in between stays dark."
+                                ToolTip.Tip="Draw another part of this same stretch somewhere else. The gap in between stays dark."
                                 Command="{Binding Owner.StartSeparateLineCommand}"
                                 IsEnabled="{Binding Segment.HasGeometry}" />
                         <Button Classes="block" Content="Done tracing"
@@ -1169,7 +1120,7 @@
 
                 <TextBlock Classes="heading" Text="What is on the controllers" />
                 <TextBlock Classes="hint" TextWrapping="Wrap"
-                           Text="A preset saved when you thought a segment was shorter puts that old length back when it is recalled, so the LEDs you found later stay dark. This reads every preset on every controller and lists the ones that would. Scenes cannot go wrong this way — they carry no LED numbers at all." />
+                           Text="A preset saved when you thought a stretch was shorter puts that old length back when it is recalled, so the LEDs you found later stay dark. This reads every preset on every controller and lists the ones that would. Scenes cannot go wrong this way — they carry no LED numbers at all." />
 
                 <TextBlock Classes="hint" Margin="0,8,0,0" FontStyle="Italic"
                            Text="Every preset covers every LED its controller has."
@@ -1188,7 +1139,7 @@
                           <StackPanel Orientation="Horizontal" Spacing="8"
                                       IsVisible="{Binding !IsPending}">
                             <Button Content="Stretch it to fit"
-                                    ToolTip.Tip="Keeps its colors and effects, and moves its bounds to the segments as they are now"
+                                    ToolTip.Tip="Keeps its colors and effects, and moves its bounds to the stretches as they are now"
                                     Command="{Binding $parent[ItemsControl].((vm:MainViewModel)DataContext).FixPresetCommand}"
                                     CommandParameter="{Binding}" />
                             <Button Content="Delete it"

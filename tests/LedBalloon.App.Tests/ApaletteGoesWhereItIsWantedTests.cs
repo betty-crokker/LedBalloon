@@ -142,6 +142,9 @@ public class ApaletteGoesWhereItIsWantedTests(UiThreadFixture ui) : IDisposable
 
         MainViewModel app = new(scanForControllers: false, AppPreferences.Load(_preferences));
 
+        // These are about what reaches the controllers, so the lights have to follow along.
+        app.LiveSync = true;
+
         app.Project.Segments.Add(new Segment
         {
             Id = "porch", Name = "Porchline", ControllerKey = North,

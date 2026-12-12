@@ -94,7 +94,7 @@ photo as you work.
 Where a run is does not tell you what it looks like. Bare addressable pixels facing the road read as
 a row of colored points; the same LEDs under an eave aimed at the wall are barely visible
 themselves, and what you see from the street is the overlapping scallops they throw. Drawing the
-second as though it were the first would make the preview confidently wrong, so each segment also
+second as though it were the first would make the preview confidently wrong, so each stretch also
 carries a **fixture**:
 
 | Fixture | Drawn as |
@@ -109,7 +109,7 @@ perpendiculars and only you know which one is the wall. Beams are drawn as a few
 than one triangle, because a real beam has no edge.
 
 A line also does not say which way round the run goes, and getting that wrong runs every effect
-backwards. The selected segment shows a filled marker at LED 1 and a hollow one at its last LED, and
+backwards. The selected stretch shows a filled marker at LED 1 and a hollow one at its last LED, and
 *Flip which end is LED 1* swaps them.
 
 ## Layout
@@ -206,13 +206,13 @@ since mDNS does not cross subnets.
 Controllers are a setup concern. You find them once, give each one a name, describe the runs of LED
 hanging off them, and then they get out of the way:
 
-- **Segments** are the permanent left-hand panel — the gable, the porch rail, whatever you hung.
+- **Stretches** are the permanent left-hand panel — the gable, the porch rail, whatever you hung.
 - **Scenes** are one list spanning every controller. Saving one writes it to each box the house is
   wired to, under the same name; the slots differ per box and nobody is shown them. Presets that
   were made in the WLED app are merged into that same list by name, read-only until adopted.
 - **Controllers** live in a Setup tab and a quiet "2 of 2 controllers connected" in the status bar.
 
-A house is not a controller: segments carry the MAC of the box that drives them, so a project spans
+A house is not a controller: stretches carry the MAC of the box that drives them, so a project spans
 as many controllers as the wiring needs, each with its own LED address space.
 
 ## Identifying controllers
@@ -311,7 +311,11 @@ tick without thinking about it.
 stays correct when the lights are changed from the phone app or a wall button. Writes go over the
 socket, falling back to HTTP while it reconnects.
 
-**Terminology.** *Segment* is WLED's own word for an addressable run, and this app uses it too.
+**Terminology.** On screen, a *stretch* is a length of lights somebody named, and *WLED segment* is
+WLED's own unit: a set of LEDs running one effect. They are usually one for one, but a scene can
+split a stretch into several segments (by length, every Nth LED, or overlapping), and a repeating
+pattern of colors is several too, which is why they have separate names.
+The code and the saved layout still say `Segment` for a stretch, so old layouts keep loading.
 *Output* or *bus* is a physical IO port. In code, `LedBalloon.Core.Layout.Segment` is the durable
 definition with geometry; `LedBalloon.Core.Models.WledSegment` is the wire format it resolves into.
 
@@ -319,7 +323,7 @@ definition with geometry; `LedBalloon.Core.Models.WledSegment` is the wire forma
 
 - Looks are modeled, resolved and tested, but the app has no UI for saving and recalling them.
   The whole layout-aware preset mechanism is built and unreachable.
-- The photo canvas paints each segment in its segment color; it does not yet animate effects.
+- The photo canvas paints each stretch in its own color; it does not yet animate effects.
   WLED can stream real per-pixel data over the WebSocket live-preview channel, which would make the
   preview exact — the frame format needs verifying against the firmware first.
 - Storing the photo on the controllers is implemented and the downscaling is in place, but the

@@ -70,6 +70,12 @@ public sealed class EffectSimulation
     /// <summary>The run being drawn, whose pixels are the output.</summary>
     public EffectSegment Segment { get; }
 
+    /// <summary>
+    /// The segments drawing the run, lowest first, when there are several; empty when it is one.
+    /// </summary>
+    public IReadOnlyList<EffectLibrary.DrawnLayer> Layers =>
+        (_effect as EffectLibrary.LayeredEffect)?.Layers ?? [];
+
     /// <summary>How far the simulation has run, in the controller's milliseconds.</summary>
     public uint ElapsedMilliseconds => _now;
 

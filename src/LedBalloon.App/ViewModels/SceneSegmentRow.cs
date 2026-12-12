@@ -60,6 +60,9 @@ public sealed partial class SceneSegmentRow : ObservableObject
     [RelayCommand]
     private void Edit() => _edit?.Invoke(SegmentId);
 
+    /// <summary>False on the house's own cards, shown while no scene is open: there is nothing to edit.</summary>
+    public bool CanEdit => _edit is not null;
+
     /// <summary>False while looking at the house, which is not a scene and has nothing to choose.</summary>
     public bool Choosable => Choices.Count > 0;
 

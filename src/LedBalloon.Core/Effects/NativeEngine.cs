@@ -178,7 +178,10 @@ public static class NativeEngine
 
             for (int i = 0; i < segment.Length; i++)
             {
-                RgbColor p = segment.Pixels[i];
+                // Wire order on the way in and the effect's own on the way out - see AsWired, which
+                // is the one place that turns a reversed run round. The engine works in wire order,
+                // so leaving it at that turned it round twice and drew it backwards.
+                RgbColor p = segment.Pixels[segment.Reverse ? segment.Length - 1 - i : i];
                 _scratchPixels[i] = ((uint)p.R << 16) | ((uint)p.G << 8) | p.B;
             }
 
@@ -228,7 +231,7 @@ public static class NativeEngine
             for (int i = 0; i < segment.Length; i++)
             {
                 uint pixel = _scratchPixels[i];
-                segment.Pixels[i] = new RgbColor(
+                segment.Pixels[segment.Reverse ? segment.Length - 1 - i : i] = new RgbColor(
                     (byte)((pixel >> 16) & 0xFF),
                     (byte)((pixel >> 8) & 0xFF),
                     (byte)(pixel & 0xFF));

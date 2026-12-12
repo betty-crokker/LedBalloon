@@ -158,7 +158,7 @@ public static class ProjectChanges
 
             if (!was.TryGetValue(id, out JsonObject? old))
             {
-                said.Add($"Run '{name}' added");
+                said.Add($"Stretch '{name}' added");
                 continue;
             }
 
@@ -206,7 +206,7 @@ public static class ProjectChanges
 
             if (parts.Count > 0)
             {
-                said.Add($"Run '{name}': {string.Join(", ", parts)}");
+                said.Add($"Stretch '{name}': {string.Join(", ", parts)}");
             }
         }
 
@@ -214,7 +214,7 @@ public static class ProjectChanges
         {
             if (!now.ContainsKey(id))
             {
-                said.Add($"Run '{Text(run["name"]) ?? id}' removed");
+                said.Add($"Stretch '{Text(run["name"]) ?? id}' removed");
             }
         }
     }

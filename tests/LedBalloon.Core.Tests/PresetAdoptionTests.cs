@@ -134,7 +134,7 @@ public class PresetAdoptionTests
 
         AdoptionReport report = PresetAdoption.Plan(House(), overrun);
 
-        Assert.Contains(report.Notes, n => n.Message.Contains("90 LED(s) this preset lights are not part of any segment"));
+        Assert.Contains(report.Notes, n => n.Message.Contains("90 LED(s) this preset lights are not part of any stretch"));
     }
 
     [Fact]

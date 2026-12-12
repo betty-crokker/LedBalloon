@@ -52,6 +52,23 @@ public sealed class WledSegment
     [JsonPropertyName("c2")] public byte? Custom2 { get; set; }
     [JsonPropertyName("c3")] public byte? Custom3 { get; set; }
 
+    /// <summary>
+    /// One color per LED, from the segment's first LED, as WLED's <c>i</c> array of hex strings.
+    /// <para>
+    /// Consecutive colors fill consecutive LEDs, counted from the start of the segment. WLED
+    /// 0.15.3 freezes the segment on receiving one - the effect stops drawing over it - and blacks
+    /// it first unless it was frozen already. It never reports the array back in its state, so this
+    /// is only ever something sent, or read out of a preset the app wrote.
+    /// </para>
+    /// </summary>
+    [JsonPropertyName("i")] public string[]? Individual { get; set; }
+
+    /// <summary>
+    /// The layers a repeating pattern puts over this segment, for drawing it here. Never sent: on
+    /// the controller each layer is a segment of its own - see <see cref="Layout.SceneResolver"/>.
+    /// </summary>
+    [JsonIgnore] public IReadOnlyList<SegmentLayer>? Layers { get; set; }
+
     /// <summary>Segment set (0-3), used to group segments for the UI.</summary>
     [JsonPropertyName("set")] public int? Set { get; set; }
 
@@ -123,6 +140,8 @@ public sealed class WledSegment
         // The color slots are the only reference type here, and merging replaces the whole array,
         // so copying one level deep is enough.
         copy.Colors = Colors?.Select(slot => slot?.ToArray()).ToArray();
+        copy.Individual = Individual?.ToArray();
+        copy.Layers = Layers;
 
         return copy;
     }
@@ -160,6 +179,11 @@ public sealed class WledSegment
         Custom2 = newer.Custom2 ?? Custom2;
         Custom3 = newer.Custom3 ?? Custom3;
         Set = newer.Set ?? Set;
+
+        // Unfreezing is how a segment stops showing its own colors per LED, so a patch that
+        // unfreezes without sending new ones has taken the old ones away.
+        Individual = newer.Individual ?? (newer.Frozen == false ? null : Individual);
+        Layers = newer.Layers ?? (newer.Frozen == false ? null : Layers);
         Expand1Dto2D = newer.Expand1Dto2D ?? Expand1Dto2D;
     }
 
@@ -190,3 +214,13 @@ public sealed class WledSegment
         return merged;
     }
 }
+
+/// <summary>
+/// One WLED segment of a run that several of them share: a color of a repeating pattern, or one of
+/// the segments a scene has split it into.
+/// </summary>
+/// <param name="Covers">
+/// For each pixel the segment has, the LEDs it lights, counted from 0 along the run.
+/// </param>
+/// <param name="Look">The segment itself: its effect, settings, colors and brightness.</param>
+public sealed record SegmentLayer(int[][] Covers, WledSegment Look);

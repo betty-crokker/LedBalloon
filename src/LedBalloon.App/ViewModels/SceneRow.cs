@@ -1,5 +1,4 @@
 using System;
-using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using LedBalloon.Core.Layout;
 
@@ -28,27 +27,14 @@ public sealed partial class SceneRow : ObservableObject
         Preset = preset;
     }
 
-    /// <summary>
-    /// True for the one row that is not a saved anything: the house, as it is at this moment.
-    /// <para>
-    /// It is in the list so that the list is "what you are looking at" rather than "saved scenes",
-    /// which means the picker always has an answer and there is always a way back. Without it,
-    /// opening a scene was a one-way door: nothing in the list meant the house any more.
-    /// </para>
-    /// </summary>
-    public bool IsTheHouse { get; private init; }
-
-    /// <summary>
-    /// Italic for the house, upright for everything else.
-    /// </summary>
-    /// <remarks>
-    /// The first row of the scene list is not a name anybody chose - it is a description of the
-    /// thing that has no name yet - and in the same column as the named ones it read like one of
-    /// them. Slanting it is enough to say so without a second word.
-    /// </remarks>
-    public FontStyle NameStyle => IsTheHouse ? FontStyle.Italic : FontStyle.Normal;
-
     /// <summary>The scene this row is, or null when it is an un-adopted preset.</summary>
+    /// <remarks>
+    /// The list holds nothing but these. It used to start with a row for the house as it was at
+    /// that moment - "The house as it is now", later "The house, off since 7:12 am" - so that the
+    /// picker always had an answer. It read as a scene that was not one, and made the panel under
+    /// it look like it might be editing the house rather than a scene. The house has its own line
+    /// above the picker now, and with nothing picked the picker says so.
+    /// </remarks>
     public Scene? Scene { get; }
 
     /// <summary>What the controllers hold under this name, or null when it has never been saved.</summary>
@@ -57,44 +43,18 @@ public sealed partial class SceneRow : ObservableObject
     /// <summary>True when LedBalloon owns this and can change it.</summary>
     public bool IsOwn => Scene is not null;
 
-    /// <summary>True for anything that is a saved entry rather than the house itself.</summary>
-    public bool IsSaved => !IsTheHouse;
-
     /// <summary>
     /// True for a preset made in the WLED app. It is shown but not edited: its segments are LED
     /// ranges rather than runs, and some of them may match nothing in the layout at all.
     /// </summary>
-    public bool NeedsAdopting => Scene is null && !IsTheHouse;
+    public bool NeedsAdopting => Scene is null;
 
     /// <summary>True once this scene has a copy on at least one controller.</summary>
     public bool IsPublished => Preset is not null;
 
-    /// <summary>
-    /// What the house row says instead of "as it is now", when there is something better to say.
-    /// </summary>
-    /// <remarks>
-    /// "The house as it is now" over a house that is dark reads as a description of nothing. When
-    /// every light is off - most often because a timer turned them off - the row says so.
-    /// </remarks>
-    private string? _houseCaption;
-
-    /// <summary>Sets what the house row reads as; null puts it back to "as it is now".</summary>
-    public void SetHouseCaption(string? caption)
-    {
-        if (!IsTheHouse || string.Equals(_houseCaption, caption, StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        _houseCaption = caption;
-        OnPropertyChanged(nameof(Name));
-    }
-
     public string Name
     {
-        get => IsTheHouse
-            ? _houseCaption ?? "The house as it is now"
-            : Scene?.Name ?? Preset?.Name ?? "Scene";
+        get => Scene?.Name ?? Preset?.Name ?? "Scene";
         set
         {
             if (Scene is not { } scene || string.Equals(scene.Name, value, StringComparison.Ordinal))
@@ -115,11 +75,6 @@ public sealed partial class SceneRow : ObservableObject
     {
         get
         {
-            if (IsTheHouse)
-            {
-                return string.Empty;
-            }
-
             if (Scene is not { } scene)
             {
                 // Nothing. Where it came from is this app's business, not the reader's, and it is
@@ -132,16 +87,15 @@ public sealed partial class SceneRow : ObservableObject
                 return "Not on the controllers yet. Save to put it there, and the timers can reach it.";
             }
 
+            // Nothing in the usual case. "On the controllers, so the timers can reach it" was true
+            // of almost every scene, and a line that is always there pushes the segments down
+            // without telling anybody anything they need.
             return string.Equals(scene.PublishedAs.Trim(), scene.Name.Trim(), StringComparison.OrdinalIgnoreCase)
-                ? "On the controllers, so the timers and the wall button can reach it."
+                ? string.Empty
                 : $"Saved as '{scene.PublishedAs}' on the controllers. Saving renames it there too, " +
                   "taking any timer pointing at it along.";
         }
     }
-
-    /// <summary>The row that means the house itself.</summary>
-    public static SceneRow TheHouse(LedBalloonProject project) =>
-        new(project, null, null) { IsTheHouse = true };
 
     public static SceneRow For(LedBalloonProject project, Scene scene, HousePreset? published) =>
         new(project, scene, published);

@@ -100,7 +100,7 @@ public sealed partial class ControllerCoverage(
 
     /// <summary>Why this card is greyed, for the card to say rather than leave to be guessed.</summary>
     public string AbsenceNote => IsAbsent
-        ? "Not answering. Its segments are here because the layout is kept on every controller, so they " +
+        ? "Not answering. Its stretches are here because the layout is kept on every controller, so they " +
           "can be changed now and reach it when it comes back."
         : string.Empty;
 
@@ -149,7 +149,7 @@ public sealed partial class ControllerCoverage(
 
             return runs == 0
                 ? "Nothing plugged in yet"
-                : $"{runs} segment(s) · {leds} LEDs · {Outputs.Count} output(s)";
+                : $"{MainViewModel.Stretches(runs)} · {leds} LEDs · {Outputs.Count} output(s)";
         }
     }
 }

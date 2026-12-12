@@ -47,7 +47,7 @@ public class TheSaveSaysWhatItIsDoingTests(UiThreadFixture ui) : IDisposable
                 "Writing the layout",
                 "Setting the LED output lengths",
                 "Writing the output settings",
-                "Moving the segment boundaries to match",
+                "Moving the WLED segment boundaries to match",
                 "Putting the scenes on the controllers",
                 "Repairing the presets that were asked about",
             ],

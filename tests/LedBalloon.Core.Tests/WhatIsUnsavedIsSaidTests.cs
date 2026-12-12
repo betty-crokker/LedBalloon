@@ -26,7 +26,7 @@ public class WhatIsUnsavedIsSaidTests
 
         string said = Assert.Single(ProjectChanges.Describe(House(), after));
 
-        Assert.Equal("Run 'North Lower 1': 20 → 10 LEDs", said);
+        Assert.Equal("Stretch 'North Lower 1': 20 → 10 LEDs", said);
     }
 
     [Fact]

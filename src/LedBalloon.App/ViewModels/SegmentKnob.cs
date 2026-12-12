@@ -47,10 +47,12 @@ public sealed partial class SegmentSwitch : ObservableObject
 {
     private readonly Action<int, bool>? _set;
 
-    public SegmentSwitch(int index, string label, bool on, Action<int, bool>? set = null)
+    public SegmentSwitch(
+        int index, string label, bool on, Action<int, bool>? set = null, string? hint = null)
     {
         Index = index;
         Label = label;
+        Hint = hint ?? string.Empty;
         _on = on;
         _set = set;
     }
@@ -59,6 +61,40 @@ public sealed partial class SegmentSwitch : ObservableObject
     public int Index { get; }
 
     public string Label { get; }
+
+    /// <summary>What ticking it does, in a line, for the boxes whose name does not say; else empty.</summary>
+    public string Hint { get; }
+
+    public bool HasHint => Hint.Length > 0;
+
+    /// <summary>
+    /// The line under a tick box, for the ones whose name is shorthand.
+    /// </summary>
+    /// <remarks>
+    /// "Overlay" is on twenty of WLED 0.15.3's effects and means the same in all of them: ticked,
+    /// the effect skips filling the segment and draws only its moving parts, over whatever those
+    /// LEDs already hold - which is how one effect is layered on a segment underneath. With nothing
+    /// underneath, what was last shown is left there and the effect piles up on top of it, which is
+    /// not something anybody guesses from the word. Glitter's case is said in its own terms because
+    /// there the thing skipped is the palette, which sits directly above in the editor.
+    /// </remarks>
+    public static string? HintFor(string? effect, string label) => (effect, label) switch
+    {
+        ("Glitter", "Overlay") =>
+            "Ticked, the palette is not drawn: only the sparkles are, on top of whatever these " +
+            "LEDs already show. Leave it unticked for sparkles over the palette.",
+        // Twinklefox and Twinklecat's first box. Unticked, a twinkle on its way out loses some green
+        // and more blue as it dims - "the way that incandescent bulbs fade toward red", as the
+        // firmware's own comment has it. Ticked skips that, so it fades in its own color.
+        ("Twinklefox" or "Twinklecat", "Cool") =>
+            "Unticked, each twinkle turns a little redder as it fades, like an old filament bulb " +
+            "dimming. Ticked, twinkles fade out in their own color.",
+        (_, "Overlay") =>
+            "Ticked, the effect does not paint a background: only its moving parts are drawn, on " +
+            "top of whatever these LEDs already show. For layering over another segment; leave " +
+            "it unticked otherwise.",
+        _ => null,
+    };
 
     [ObservableProperty] private bool _on;
 

@@ -10,7 +10,7 @@ namespace LedBalloon.App.Tests;
 /// <para>
 /// Both are the runs added up, and both are what the next save writes, but they were only worked
 /// out when the list was rebuilt - so North Lower 1 said 7 LEDs while "Output 1 · 10 LEDs" and
-/// "1 segment(s) · 10 LEDs" sat above it until something else redrew the panel.
+/// "1 stretch · 10 LEDs" sat above it until something else redrew the panel.
 /// </para>
 /// </summary>
 [Collection(UiThreadCollection.Name)]

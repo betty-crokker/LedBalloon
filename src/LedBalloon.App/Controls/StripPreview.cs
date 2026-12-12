@@ -6,6 +6,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Documents;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
@@ -17,7 +18,7 @@ using LedBalloon.Core.Models;
 namespace LedBalloon.App.Controls;
 
 /// <summary>
-/// One segment's run of LEDs, straightened out.
+/// A stretch's LEDs, or one WLED segment's share of them, straightened out.
 /// <para>
 /// The photo answers "what will the house look like" and is bad at "what is this segment doing". A
 /// run is drawn on the photo where it actually is — foreshortened, behind a downpipe, or diffused
@@ -33,7 +34,12 @@ namespace LedBalloon.App.Controls;
 /// is the honest answer for the rest.
 /// </para>
 /// <para>
-/// Deliberately ignores both brightnesses and the power switch. Those are answered by the
+/// Drawn from LED 1, the end its effects start from, whichever way round the strip is wired: the
+/// segments of a split are numbered from there, and a bar with its own numbers running right to left
+/// under them would be a puzzle.
+/// </para>
+/// <para>
+/// Deliberately ignores the stretch's and the controller's brightness and the power switch. Those are answered by the
 /// controller's slider with its percentage, by the switch in the top bar, and by the photo, which
 /// goes dark when the house does. Folding them in would blank the one control showing what is being
 /// built at exactly the moment there is no other way to see it.
@@ -47,10 +53,13 @@ public sealed class StripPreview : Control
     /// <remarks>
     /// A longer run is sampled rather than truncated, so the preview still covers all of it.
     /// </remarks>
-    private const int MaxLeds = 400;
+    private const int MaxLeds = 2000;
 
     /// <summary>The unlit strip, which is also what shows between the lit LEDs.</summary>
     private const uint Unlit = 0xFF101116;
+
+    /// <summary>An LED that is no business of the segment being shown.</summary>
+    private const uint NotItsOwn = 0xFF2A2E35;
 
     /// <summary>What the segment is set to: effect, palette, colors and the sliders.</summary>
     public static readonly StyledProperty<WledSegment?> SegmentProperty =
@@ -88,9 +97,34 @@ public sealed class StripPreview : Control
     public static readonly StyledProperty<ControllerTiming?> TimingProperty =
         AvaloniaProperty.Register<StripPreview, ControllerTiming?>(nameof(Timing));
 
+    /// <summary>Every gradient that controller holds, since each segment can be on its own.</summary>
+    public static readonly StyledProperty<IReadOnlyDictionary<int, WledPalette>?> PalettesProperty =
+        AvaloniaProperty.Register<StripPreview, IReadOnlyDictionary<int, WledPalette>?>(nameof(Palettes));
+
+    /// <summary>What is playing, when several bars show parts of it. Left out, the bar has its own.</summary>
+    public static readonly StyledProperty<StretchRun?> RunProperty =
+        AvaloniaProperty.Register<StripPreview, StretchRun?>(nameof(Run));
+
+    /// <summary>
+    /// Which segment's LEDs to show, counted from 0 in the order they are drawn; -1 for the whole
+    /// stretch, and -2 for a segment with no LEDs on it.
+    /// </summary>
+    public static readonly StyledProperty<int> LayerProperty =
+        AvaloniaProperty.Register<StripPreview, int>(nameof(Layer), WholeStretch);
+
+    /// <summary>Whether LED numbers are written under the bar.</summary>
+    public static readonly StyledProperty<bool> NumberedProperty =
+        AvaloniaProperty.Register<StripPreview, bool>(nameof(Numbered));
+
+    public const int WholeStretch = -1;
+
+    /// <summary>Room under the bar for the numbers.</summary>
+    private const double NumbersHeight = 18;
+
     static StripPreview() =>
         AffectsRender<StripPreview>(
-            SegmentProperty, LedCountProperty, EffectNamesProperty, PaletteProperty, TimingProperty);
+            SegmentProperty, LedCountProperty, EffectNamesProperty, PaletteProperty, TimingProperty,
+            PalettesProperty, RunProperty, LayerProperty, NumberedProperty);
 
     private readonly DispatcherTimer _clock;
     private readonly Stopwatch _since = Stopwatch.StartNew();
@@ -99,24 +133,22 @@ public sealed class StripPreview : Control
     /// The running effect, kept between frames.
     /// <para>
     /// Kept rather than rebuilt, because an effect that trails is a function of the frames before
-    /// it and throwing the buffer away each repaint would throw away the trail. Restarted when the
-    /// signature changes, so moving a slider shows the new setting rather than carrying on under
-    /// the old one.
+    /// it and throwing the buffer away each repaint would throw away the trail. Restarted when what
+    /// it reads changes, so moving a slider shows the new setting rather than carrying on under the
+    /// old one.
     /// </para>
     /// </summary>
-    private EffectSimulation? _running;
+    private StretchRun _own = new();
 
+    private StretchRun Playing => Run ?? _own;
+
+    private EffectSimulation? Running => Playing.Simulation;
     private WriteableBitmap? _image;
 
     /// <summary>The run as it is this instant, one entry per LED sampled.</summary>
     private int[] _row = [];
 
     private int _columns;
-
-    /// <summary>Everything the effect reads, so a change of any of it starts the effect again.</summary>
-    private string _run = string.Empty;
-
-    private TimeSpan _lastTick;
 
     /// <summary>
     /// Whether to draw the counters over the strip. Off unless LEDBALLOON_PREVIEW_DIAGNOSTICS=1.
@@ -133,9 +165,6 @@ public sealed class StripPreview : Control
 
     /// <summary>How many times the clock has fired since this control was built.</summary>
     private long _ticks;
-
-    /// <summary>How many times the simulation has been thrown away and started again.</summary>
-    private int _restarts;
 
     /// <summary>
     /// Where the readings go. The app is a WinExe, so Console.WriteLine reaches nothing on Windows
@@ -189,6 +218,30 @@ public sealed class StripPreview : Control
         set => SetValue(TimingProperty, value);
     }
 
+    public IReadOnlyDictionary<int, WledPalette>? Palettes
+    {
+        get => GetValue(PalettesProperty);
+        set => SetValue(PalettesProperty, value);
+    }
+
+    public StretchRun? Run
+    {
+        get => GetValue(RunProperty);
+        set => SetValue(RunProperty, value);
+    }
+
+    public int Layer
+    {
+        get => GetValue(LayerProperty);
+        set => SetValue(LayerProperty, value);
+    }
+
+    public bool Numbered
+    {
+        get => GetValue(NumberedProperty);
+        set => SetValue(NumberedProperty, value);
+    }
+
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
@@ -202,8 +255,7 @@ public sealed class StripPreview : Control
 
         // Nothing is watching, so let it all go rather than stepping a strip nobody can see for the
         // rest of the session.
-        _running = null;
-        _run = string.Empty;
+        _own = new StretchRun();
 
         _image?.Dispose();
         _image = null;
@@ -214,12 +266,8 @@ public sealed class StripPreview : Control
 
     private void OnTick(object? sender, EventArgs e)
     {
-        TimeSpan elapsed = _since.Elapsed;
-        double delta = (elapsed - _lastTick).TotalMilliseconds;
-        _lastTick = elapsed;
-
         _ticks++;
-        _running?.Advance(delta);
+        Playing.Advance();
 
         InvalidateVisual();
     }
@@ -235,6 +283,12 @@ public sealed class StripPreview : Control
             return;
         }
 
+        if (Numbered && LedCount > 0)
+        {
+            DrawNumbers(context, bounds);
+            bounds = bounds.WithHeight(Math.Max(bounds.Height - NumbersHeight, 4));
+        }
+
         var unlit = new SolidColorBrush(Color.FromRgb(0x10, 0x11, 0x16));
         var edge = new Pen(new SolidColorBrush(Color.FromRgb(0x2A, 0x2E, 0x35)));
 
@@ -245,7 +299,7 @@ public sealed class StripPreview : Control
             return;
         }
 
-        Restart(wled, LedCount);
+        Playing.Show(wled, LedCount, EffectNames, Palette, Palettes, Timing);
 
         // Inside the frame, so it reads as sitting in the strip rather than as a bar with a line
         // round it.
@@ -255,6 +309,7 @@ public sealed class StripPreview : Control
         Resize(columns);
         Sample(wled);
         Draw(context, inside);
+        DrawGaps(context, inside);
 
         if (Diagnostics)
         {
@@ -293,9 +348,9 @@ public sealed class StripPreview : Control
             line.Append(CultureInfo.InvariantCulture,
                 $"fx {wled.Effect} pal {wled.Palette}->{drawnPalette} caps 0x{capabilities:x2}  ");
             line.Append(CultureInfo.InvariantCulture,
-                $"ticks {_ticks} restarts {_restarts} ");
+                $"ticks {_ticks} restarts {Playing.Restarts} ");
 
-            if (_running is { } running)
+            if (Running is { } running)
             {
                 line.Append(CultureInfo.InvariantCulture,
                     $"frames {running.Frames} t {running.ElapsedMilliseconds}ms ");
@@ -345,11 +400,11 @@ public sealed class StripPreview : Control
             : new ControllerTiming(
                 EffectSimulation.DefaultFrameMilliseconds, FrameTime.MinimumFrameDelay);
 
-        string said = _running is { } running
-            ? $"ticks {_ticks}  restarts {_restarts}  frames {running.Frames}  " +
+        string said = Running is { } running
+            ? $"ticks {_ticks}  restarts {Playing.Restarts}  frames {running.Frames}  " +
               $"t {running.ElapsedMilliseconds} ms  step {timing.IntervalMilliseconds}/" +
               $"{timing.FrameTimeMilliseconds} ms"
-            : $"ticks {_ticks}  restarts {_restarts}  nothing running";
+            : $"ticks {_ticks}  restarts {Playing.Restarts}  nothing running";
 
         // What the segment asked for, what the engine was given, and what the engine says the run
         // can show. Bit 0 of the last is RGB, and without it color_from_palette returns the color
@@ -408,19 +463,137 @@ public sealed class StripPreview : Control
     /// <summary>Reads the run as it is this instant.</summary>
     private void Sample(WledSegment wled)
     {
+        if (Layer != WholeStretch)
+        {
+            SampleLayer();
+            return;
+        }
+
         double span = 1d / _columns;
 
         for (int i = 0; i < _columns; i++)
         {
-            RgbColor color = ColorAt((i + 0.5) * span, span, wled);
-
-            _row[i] = color.R + color.G + color.B == 0
-                // The unlit strip rather than black, so a dark LED matches the frame around it.
-                ? unchecked((int)Unlit)
-                : unchecked((int)(0xFF000000u | ((uint)color.R << 16) | ((uint)color.G << 8) | color.B));
+            _row[i] = Lit(ColorAt((i + 0.5) * span, span, wled));
         }
     }
 
+    // The unlit strip rather than black, so a dark LED matches the frame around it.
+    private static int Lit(RgbColor color) => color.R + color.G + color.B == 0
+        ? unchecked((int)Unlit)
+        : unchecked((int)(0xFF000000u | ((uint)color.R << 16) | ((uint)color.G << 8) | color.B));
+
+    /// <summary>
+    /// Reads one segment: its own LEDs where they are along the stretch, and every other LED left
+    /// as a gap, so two segments' bars can be compared straight down.
+    /// </summary>
+    private void SampleLayer()
+    {
+        Array.Fill(_row, unchecked((int)NotItsOwn));
+
+        if (Running is not { } running || Layer < 0 || Layer >= running.Layers.Count)
+        {
+            return;
+        }
+
+        EffectLibrary.DrawnLayer layer = running.Layers[Layer];
+        int leds = running.Segment.Length;
+        var sums = new (int R, int G, int B, int Count)[_columns];
+
+        for (int pixel = 0; pixel < layer.Covers.Count; pixel++)
+        {
+            RgbColor color = layer.ColorOf(pixel);
+
+            foreach (int led in layer.Covers[pixel])
+            {
+                int column = Math.Min((int)((long)led * _columns / leds), _columns - 1);
+                (int r, int g, int b, int count) = sums[column];
+                sums[column] = (r + color.R, g + color.G, b + color.B, count + 1);
+            }
+        }
+
+        for (int i = 0; i < _columns; i++)
+        {
+            if (sums[i] is { Count: > 0 } sum)
+            {
+                _row[i] = Lit(new RgbColor(
+                    (byte)(sum.R / sum.Count), (byte)(sum.G / sum.Count), (byte)(sum.B / sum.Count)));
+            }
+        }
+    }
+
+    /// <summary>Lines between the LEDs once they are wide enough to be told apart.</summary>
+    private void DrawGaps(DrawingContext context, Rect inside)
+    {
+        double wide = inside.Width / _columns;
+
+        if (_columns != LedCount || wide < 3)
+        {
+            return;
+        }
+
+        var line = new SolidColorBrush(Color.FromUInt32(Unlit));
+        double gap = wide < 8 ? 1 : 2;
+
+        for (int i = 1; i < _columns; i++)
+        {
+            context.FillRectangle(line, new Rect(inside.X + (i * wide) - (gap / 2), inside.Y, gap, inside.Height));
+        }
+    }
+
+    /// <summary>LED numbers along the bottom: the first, the last, and round ones between.</summary>
+    private void DrawNumbers(DrawingContext context, Rect bounds)
+    {
+        double wide = (bounds.Width - 4) / LedCount;
+        int step = 1;
+
+        foreach (int candidate in (int[])[1, 2, 5, 10, 20, 25, 50, 100, 200, 500])
+        {
+            step = candidate;
+            if (candidate * wide >= 48)
+            {
+                break;
+            }
+        }
+
+        IBrush ink = GetValue(TextElement.ForegroundProperty) ?? Brushes.Gray;
+        double top = bounds.Height - NumbersHeight + 3;
+        double free = 0;
+
+        void Number(int led, double limit)
+        {
+            var text = new FormattedText(
+                led.ToString(CultureInfo.CurrentCulture),
+                CultureInfo.CurrentCulture,
+                FlowDirection.LeftToRight,
+                Typeface.Default,
+                11,
+                ink);
+
+            double at = Math.Clamp(
+                2 + ((led - 0.5) * wide) - (text.Width / 2), 0, Math.Max(bounds.Width - text.Width, 0));
+
+            if (at < free || at + text.Width > limit)
+            {
+                return;
+            }
+
+            using (context.PushOpacity(0.7))
+            {
+                context.DrawText(text, new Point(at, top));
+            }
+
+            free = at + text.Width + 8;
+        }
+
+        Number(1, bounds.Width);
+
+        for (int led = step; led < LedCount; led += step)
+        {
+            Number(led, bounds.Width - 36);
+        }
+
+        Number(LedCount, bounds.Width + 1);
+    }
     private void Draw(DrawingContext context, Rect inside)
     {
         if (_image is not { } image)
@@ -450,21 +623,22 @@ public sealed class StripPreview : Control
     {
         // An effect the app can run has already decided what every LED is showing, so there is
         // nothing to approximate: read the pixels.
-        if (_running is { } running)
+        if (Running is { } running)
         {
             RgbColor[] pixels = running.Segment.Pixels;
             int last = pixels.Length - 1;
 
-            int from = Math.Clamp((int)((t - (span / 2)) * last), 0, last);
-            int to = Math.Clamp((int)Math.Ceiling((t + (span / 2)) * last), from, last);
+            // Exactly its own LEDs. Reaching half an LED into the next one blurred "every other
+            // LED" into an even wash of both.
+            int from = Math.Clamp((int)Math.Round((t - (span / 2)) * pixels.Length), 0, last);
+            int to = Math.Clamp((int)Math.Round((t + (span / 2)) * pixels.Length) - 1, from, last);
 
             int r = 0, g = 0, b = 0;
             for (int i = from; i <= to; i++)
             {
-                // Read the way the run is wired, so a reversed segment is drawn the way
-                // round the house shows it rather than mirrored.
-                RgbColor pixel = running.Segment.AsWired(i);
-            
+                RgbColor pixel = pixels[i];
+
+
                 r += pixel.R;
                 g += pixel.G;
                 b += pixel.B;
@@ -497,39 +671,5 @@ public sealed class StripPreview : Control
         // hearing - so a run of color 1 would be invented rather than approximated. Dark, and the
         // panel says why.
         return RgbColor.Black;
-    }
-
-
-    /// <summary>Starts the effect, or restarts it when anything it reads has changed.</summary>
-    private void Restart(WledSegment wled, int leds)
-    {
-        string run = string.Join(
-            '/',
-            wled.Effect, wled.Palette, Palette?.Stops.Count ?? -1,
-            wled.Colors is { Length: > 0 } ? wled.PrimaryColor.ToHex() : "-",
-            wled.Colors is { Length: > 1 } ? wled.SecondaryColor.ToHex() : "-",
-            wled.Colors is { Length: > 2 } ? RgbColor.FromWledArray(wled.Colors[2]).ToHex() : "-",
-            wled.Speed, wled.Intensity, wled.Reverse, leds);
-
-        if (_run == run)
-        {
-            return;
-        }
-
-        _run = run;
-        _restarts++;
-
-        ControllerTiming timing = Timing is { IntervalMilliseconds: > 0 } known
-            ? known
-            : new ControllerTiming(
-                EffectSimulation.DefaultFrameMilliseconds, FrameTime.MinimumFrameDelay);
-
-        _running = EffectLibrary.Simulate(
-            wled,
-            Math.Min(leds, MaxLeds),
-            EffectNames,
-            Palette,
-            timing.IntervalMilliseconds,
-            timing.FrameTimeMilliseconds);
     }
 }

@@ -23,7 +23,7 @@ namespace LedBalloon.App.Views;
 /// </summary>
 public partial class SegmentEditorDialog : Window
 {
-    private bool _saved;
+    private bool _kept;
 
     public SegmentEditorDialog()
     {
@@ -33,12 +33,17 @@ public partial class SegmentEditorDialog : Window
     /// <summary>
     /// Opens the editor on whatever the view model has selected, and waits for the way out.
     /// </summary>
-    /// <returns>True for Save, false for Cancel — and for the close button, which is a Cancel.</returns>
+    /// <returns>True for OK, false for Cancel — and for the close button, which is a Cancel.</returns>
     public static async Task<bool> ShowAsync(Window owner, MainViewModel viewModel)
     {
         ArgumentNullException.ThrowIfNull(viewModel);
 
         var dialog = new SegmentEditorDialog { DataContext = viewModel };
+
+        // Over the house rather than beside it, and nearly as large: the bars at the top have to
+        // show a few hundred LEDs one by one.
+        dialog.Width = Math.Clamp(owner.Bounds.Width - 100, dialog.MinWidth, 1500);
+        dialog.Height = Math.Clamp(owner.Bounds.Height - 40, dialog.MinHeight, 1000);
 
         // Owned by this window rather than by the main one, so the picker sits over the editor it
         // belongs to instead of behind it. Taken back afterwards: a swatch cannot be clicked once
@@ -62,7 +67,7 @@ public partial class SegmentEditorDialog : Window
             viewModel.ShowPaletteEditor = null;
         }
 
-        return dialog._saved;
+        return dialog._kept;
     }
 
     /// <summary>Opens the grid of effects on whatever this segment is running.</summary>
@@ -99,9 +104,9 @@ public partial class SegmentEditorDialog : Window
         }
     }
 
-    private void OnSave(object? sender, RoutedEventArgs e)
+    private void OnOk(object? sender, RoutedEventArgs e)
     {
-        _saved = true;
+        _kept = true;
         Close();
     }
 

@@ -237,12 +237,12 @@ public static class LedOutputWriter
             if (i >= kept)
             {
                 said.Add(bus.Length > 0
-                    ? $"{name} is set up for {bus.Length} LEDs with no segments on it"
-                    : $"{name} has no segments on it");
+                    ? $"{name} is set up for {bus.Length} LEDs with no stretches on it"
+                    : $"{name} has no stretches on it");
             }
             else if (wanted > 0 && bus.Length != wanted)
             {
-                said.Add($"{name} is set up for {bus.Length} LEDs, but its segments add up to {wanted}");
+                said.Add($"{name} is set up for {bus.Length} LEDs, but its stretches add up to {wanted}");
             }
         }
 

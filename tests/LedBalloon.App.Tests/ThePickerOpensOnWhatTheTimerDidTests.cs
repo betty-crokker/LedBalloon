@@ -9,7 +9,8 @@ namespace LedBalloon.App.Tests;
 /// <para>
 /// It always opened on "The house as it is now". Over a house the 11:30 timer had turned off, that
 /// describes nothing; over a house the sunset timer had put Christmas on, it is true and unhelpful,
-/// because the house is showing a scene with a name and the picker could have said so.
+/// because the house is showing a scene with a name and the picker could have said so. The house
+/// is no longer a row in the picker at all: what it is doing is said on a line of its own.
 /// </para>
 /// </summary>
 [Collection(UiThreadCollection.Name)]
@@ -31,9 +32,11 @@ public class ThePickerOpensOnWhatTheTimerDidTests(UiThreadFixture ui) : IDisposa
 
         app.ReadTheHouseAtStartup();
 
-        Assert.True(app.SelectedScene?.IsTheHouse);
-        Assert.StartsWith("The house, off since 12:00 am", app.SceneTitle, StringComparison.Ordinal);
-        Assert.Contains("A timer turned it off today at 12:00 am", app.SceneState, StringComparison.Ordinal);
+        // Said on the house's own line, not as a row in the scene list.
+        Assert.Null(app.SelectedScene);
+        Assert.DoesNotContain(app.Scenes, scene => scene.Name.StartsWith("The house", StringComparison.Ordinal));
+        Assert.StartsWith("The house is off since 12:00 am.", app.HouseStatus, StringComparison.Ordinal);
+        Assert.Contains("Next, the lights go off tomorrow at 12:00 am.", app.HouseStatus, StringComparison.Ordinal);
     });
 
     [Fact]
@@ -43,8 +46,7 @@ public class ThePickerOpensOnWhatTheTimerDidTests(UiThreadFixture ui) : IDisposa
 
         app.ReadTheHouseAtStartup();
 
-        Assert.Equal("The house, switched off", app.SceneTitle);
-        Assert.Equal("Everything is off.", app.SceneState);
+        Assert.Equal("The house is off.", app.HouseStatus);
     });
 
     [Fact]
@@ -63,13 +65,14 @@ public class ThePickerOpensOnWhatTheTimerDidTests(UiThreadFixture ui) : IDisposa
         row.Preset = row.Presets.First(p => p.Name == "Christmas");
 
         // Back to where a fresh start leaves it.
-        app.SelectedScene = app.Scenes[0];
+        app.SelectedScene = null;
         int posted = controller.PostedTo.Count;
 
         app.ReadTheHouseAtStartup();
 
         Assert.Equal("Christmas", app.SelectedScene?.Scene?.Name);
         Assert.Equal("On the house now.", app.SceneState);
+        Assert.StartsWith("The house is showing Christmas.", app.HouseStatus, StringComparison.Ordinal);
         Assert.Equal(posted, controller.PostedTo.Count);
     });
 
@@ -86,10 +89,10 @@ public class ThePickerOpensOnWhatTheTimerDidTests(UiThreadFixture ui) : IDisposa
         ScheduleRow row = MidnightTimer(app);
         row.Preset = PresetChoice.Switches.First(p => p.Switch == true);
 
-        app.SelectedScene = app.Scenes[0];
+        app.SelectedScene = null;
         app.ReadTheHouseAtStartup();
 
-        Assert.True(app.SelectedScene?.IsTheHouse);
+        Assert.Null(app.SelectedScene);
     });
 
     /// <summary>A line at midnight every day, which has always fired by the time a test runs.</summary>
