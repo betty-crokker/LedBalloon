@@ -148,6 +148,9 @@ public sealed class EffectSegment
 
     public bool Option3 { get; set; }
 
+    /// <summary>Whether the controller corrects the colors it is given: see <see cref="Gamma"/>.</summary>
+    public bool CorrectsColors { get; set; } = true;
+
     /// <summary>
     /// Randomness, seeded rather than free-running.
     /// <para>

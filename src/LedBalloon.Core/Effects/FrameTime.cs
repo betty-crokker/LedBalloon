@@ -29,7 +29,12 @@ namespace LedBalloon.Core.Effects;
 /// WLED's <c>FRAMETIME</c>, a constant derived from the configured frame rate that a handful of
 /// effects use as a number in their own arithmetic.
 /// </param>
-public readonly record struct ControllerTiming(int IntervalMilliseconds, int FrameTimeMilliseconds);
+/// <param name="CorrectsColors">
+/// Whether it has color correction on. Not a time, but the other thing about a controller that
+/// changes how the same effect looks on it, and wanted everywhere these are.
+/// </param>
+public readonly record struct ControllerTiming(
+    int IntervalMilliseconds, int FrameTimeMilliseconds, bool CorrectsColors = true);
 
 public static class FrameTime
 {

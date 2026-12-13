@@ -277,6 +277,10 @@ EXPORT void wled_audio(float volume, const uint8_t* bins, float majorPeakHz, flo
 // zone - which no amount of reversing the finished output can imitate. South's roofline runs from
 // the far end, so it renders with this set, and a comparison that leaves it clear is comparing two
 // different effects.
+// The controller's own setting, which turns every color it is given into one that looks right on
+// LEDs. Per render, because two controllers in one house need not agree.
+EXPORT void wled_color_correction(uint8_t on) { gammaCorrectCol = on != 0; }
+
 EXPORT void wled_orientation(uint8_t reverse, uint8_t mirror) {
   Segment& seg = strip.getSegment(0);
   seg.reverse = reverse != 0;

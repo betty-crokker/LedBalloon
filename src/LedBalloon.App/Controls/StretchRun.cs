@@ -41,7 +41,7 @@ public sealed class StretchRun
     {
         // The gradients arrive some seconds after the window does, so how many there are counts.
         string signature =
-            $"{EffectLibrary.SignatureOf(wled, leds)}#{palette?.Stops.Count ?? -1}#{palettes?.Count ?? -1}#{effectNames?.Count ?? -1}";
+            $"{EffectLibrary.SignatureOf(wled, leds)}#{palette?.Stops.Count ?? -1}#{palettes?.Count ?? -1}#{effectNames?.Count ?? -1}#{timing?.CorrectsColors ?? true}";
 
         if (_signature == signature)
         {
@@ -62,7 +62,8 @@ public sealed class StretchRun
             palette,
             known.IntervalMilliseconds,
             known.FrameTimeMilliseconds,
-            index => palettes?.GetValueOrDefault(index));
+            index => palettes?.GetValueOrDefault(index),
+            known.CorrectsColors);
     }
 
     /// <summary>Plays up to now. Any number of bars can ask; only the first in a moment moves it.</summary>

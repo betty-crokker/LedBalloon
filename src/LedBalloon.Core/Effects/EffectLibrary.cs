@@ -78,6 +78,7 @@ public static class EffectLibrary
     /// The controller's gradients by number, for a run drawn by several segments: each can be on a
     /// palette of its own. Left out, they all get <paramref name="palette"/>.
     /// </param>
+    /// <param name="correctsColors">Whether that controller has color correction on.</param>
     public static EffectSimulation? Simulate(
         WledSegment wled,
         int length,
@@ -85,7 +86,8 @@ public static class EffectLibrary
         WledPalette? palette,
         int frameMilliseconds = EffectSimulation.DefaultFrameMilliseconds,
         int frameTimeMilliseconds = FrameTime.MinimumFrameDelay,
-        Func<int, WledPalette?>? palettes = null)
+        Func<int, WledPalette?>? palettes = null,
+        bool correctsColors = true)
     {
         ArgumentNullException.ThrowIfNull(wled);
 
@@ -100,7 +102,7 @@ public static class EffectLibrary
         IWledEffect? effect = wled.Individual is { Length: > 0 } individual
             ? new OwnColors(individual)
             : wled.Layers is { Count: > 0 } layers
-                ? Layered(layers, length, effectNames, palette, palettes, frameMilliseconds, frameTimeMilliseconds)
+                ? Layered(layers, length, effectNames, palette, palettes, frameMilliseconds, frameTimeMilliseconds, correctsColors)
                 : Find(wled.Effect, effectNames);
 
         if (effect is null)
@@ -112,6 +114,7 @@ public static class EffectLibrary
         {
             FrameMilliseconds = frameMilliseconds,
             FrameTime = frameTimeMilliseconds,
+            CorrectsColors = correctsColors,
         };
         segment.Adopt(wled, palette);
 
@@ -219,7 +222,8 @@ public static class EffectLibrary
         WledPalette? palette,
         Func<int, WledPalette?>? palettes,
         int frameMilliseconds,
-        int frameTimeMilliseconds)
+        int frameTimeMilliseconds,
+        bool correctsColors)
     {
         var drawn = new List<DrawnLayer>();
 
@@ -234,6 +238,7 @@ public static class EffectLibrary
             {
                 FrameMilliseconds = frameMilliseconds,
                 FrameTime = frameTimeMilliseconds,
+                CorrectsColors = correctsColors,
             };
             segment.Adopt(layer.Look, palettes is null ? palette : palettes(layer.Look.Palette ?? 0));
 
@@ -314,7 +319,7 @@ public static class EffectLibrary
                 else
                 {
                     // An effect the engine does not have: its color, still, beats a gap.
-                    own.Fill(own.Colors[0]);
+                    own.Fill(Gamma.Driven(own.Colors[0], own.CorrectsColors));
                 }
 
                 for (int i = 0; i < own.Length; i++)
@@ -350,7 +355,7 @@ public static class EffectLibrary
 
             for (int i = 0; i < Math.Min(segment.Length, _colors.Length); i++)
             {
-                segment.SetPixel(i, _colors[i]);
+                segment.SetPixel(i, Gamma.Driven(_colors[i], segment.CorrectsColors));
             }
         }
     }

@@ -114,6 +114,24 @@ public static class SplitGeometry
             }
         }
 
+        // WLED 0.15.3 reads a reversed segment's LEDs back counting from its start, and draws them
+        // counting from its end. The two agree only when the range stops on the last LED used: past
+        // that, an effect that fades what is already there - Colortwinkles, most of the twinkles -
+        // reads its neighbor's. On South a five-color pattern turned all one color, in blocks.
+        else if (skip > 0 && split.Shift == 0 && run.Reverse)
+        {
+            int left = length % (use + skip);
+
+            if (left == 0)
+            {
+                length -= skip;
+            }
+            else if (left > use)
+            {
+                length -= left - use;
+            }
+        }
+
         int start = run.Start + (run.Reverse ? run.Count - first - length : first);
         int shift = ((split.Shift % length) + length) % length;
 

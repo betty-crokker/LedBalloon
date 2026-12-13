@@ -209,7 +209,8 @@ public static class SceneResolver
 
     /// <summary>The WLED segments that draw a run which takes more than one, in drawing order.</summary>
     /// <remarks>
-    /// Two things need it. A repeating pattern is one segment per color, each drawing only that
+    /// Two things need it. A repeating pattern is one segment per color, and one for the background
+    /// between them if that has a color, each drawing only that
     /// color's bulbs, so with a twinkling effect the reds come and go independently of the greens.
     /// (Twinklefox and Twinklecat time each bulb by its number within the segment, so the fifth red
     /// and the fifth green go together; Colortwinkles spawns at random and does not.) A split is
@@ -270,6 +271,8 @@ public static class SceneResolver
         int colors = Math.Min(pattern.Count, MaxPatternColors);
         int use = Math.Clamp(look.PatternUse ?? 1, 1, WidestPatternUse(colors, 0));
         int gap = Math.Clamp(look.PatternGap ?? 0, 0, WidestPatternGap(colors, use));
+        RgbColor? background =
+            RgbColor.TryParse(look.PatternBackground, out RgbColor between) && !IsBlack(between) ? between : null;
 
         for (int k = 0; k < colors; k++)
         {
@@ -292,7 +295,27 @@ public static class SceneResolver
             // green and blue into the same rainbow. The editor hides the picker for this.
             part.Palette = ColorOnePalette;
 
+            // Color 2 is what an effect like Breathe fades to, and there is no box for it here.
+            part.Secondary = background ?? part.Secondary;
+
             yield return part;
+        }
+
+        // A segment of its own on the gaps alone, rather than a color for the floor: it shares no
+        // LED with the colors, so it cannot wipe what they read back, and it is still there after
+        // the power is switched off and on. Last, so that a controller short of room loses it first.
+        if (background is not null && gap > 0)
+        {
+            yield return new SplitSegment
+            {
+                On = look.On,
+                Brightness = look.Brightness,
+                Effect = 0,
+                Palette = 0,
+                Primary = background,
+                Use = gap,
+                Skip = use,
+            };
         }
     }
 

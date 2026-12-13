@@ -144,6 +144,7 @@ public static class EffectThumbnail
             {
                 Effect = effect, Speed = DefaultSpeed, Intensity = like.Intensity,
                 Pattern = pattern.Pattern, PatternUse = pattern.PatternUse, PatternGap = pattern.PatternGap,
+                PatternBackground = pattern.PatternBackground,
             };
 
             wled.Layers =
@@ -154,7 +155,8 @@ public static class EffectThumbnail
         }
 
         EffectSimulation? Start() => EffectLibrary.Simulate(
-            wled, Leds, names, palette, timing.IntervalMilliseconds, timing.FrameTimeMilliseconds);
+            wled, Leds, names, palette, timing.IntervalMilliseconds, timing.FrameTimeMilliseconds,
+            correctsColors: timing.CorrectsColors);
 
         if (Start() is not { } sim)
         {
@@ -227,7 +229,7 @@ public static class EffectThumbnail
             for (int column = 0; column < Width; column++)
             {
                 // One LED, not a blend with the next: in a pattern the next one is usually dark.
-                RgbColor pixel = sim.Segment.AsWired(column * pixels.Length / Width);
+                RgbColor pixel = Gamma.OnScreen(sim.Segment.AsWired(column * pixels.Length / Width));
                 (int r, int g, int b) = (pixel.R, pixel.G, pixel.B);
 
                 rows[(row * Width) + column] = r + g + b == 0

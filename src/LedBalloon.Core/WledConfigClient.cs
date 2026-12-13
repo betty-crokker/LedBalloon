@@ -1003,6 +1003,64 @@ public sealed class WledConfigClient
     }
 
     /// <summary>
+    /// Whether the controller corrects colors for how LEDs dim, or null when it does not say.
+    /// </summary>
+    /// <remarks>
+    /// WLED calls it gamma correction for color, and writes it down as the strength - 2.8 as it
+    /// comes, 1 when switched off - rather than as a switch.
+    /// </remarks>
+    public async Task<bool?> GetColorCorrectionAsync(CancellationToken cancellationToken = default)
+    {
+        using JsonDocument config = await GetRawAsync(cancellationToken).ConfigureAwait(false);
+
+        return config.RootElement.TryGetProperty("light", out JsonElement light) &&
+               light.TryGetProperty("gc", out JsonElement gamma) &&
+               gamma.TryGetProperty("col", out JsonElement color) &&
+               color.TryGetDouble(out double strength)
+            ? strength > 1
+            : null;
+    }
+
+    /// <summary>Turns that correction on or off, leaving its strength and everything else alone.</summary>
+    /// <returns>True when the controller was actually written to.</returns>
+    public async Task<bool> SetColorCorrectionAsync(bool on, CancellationToken cancellationToken = default)
+    {
+        JsonObject configuration = await ReadConfigurationAsync(cancellationToken).ConfigureAwait(false);
+
+        if (configuration["light"]?["gc"] is not JsonObject gamma)
+        {
+            throw new WledException($"{_host} does not say whether it corrects colors.");
+        }
+
+        if (Strength("col") > 1 == on)
+        {
+            return false;
+        }
+
+        // WLED takes a strength outside 1 to 3 as none at all, and switches both corrections off.
+        if (on && Strength("val") is not (> 1 and <= 3))
+        {
+            gamma["val"] = 2.8;
+        }
+
+        gamma["col"] = on ? Strength("val") : 1;
+
+        await PostConfigurationAsync(configuration, "the color correction", cancellationToken)
+            .ConfigureAwait(false);
+
+        // A settings PIN answers 200 and changes nothing.
+        if (await GetColorCorrectionAsync(cancellationToken).ConfigureAwait(false) is { } now && now != on)
+        {
+            throw new WledException("it answered, but did not take the change. A settings PIN will do this.");
+        }
+
+        return true;
+
+        double Strength(string key) =>
+            gamma[key] is JsonValue value && value.TryGetValue(out double number) ? number : 0;
+    }
+
+    /// <summary>
     /// Tells the controller to take its audio from the network, or to stop.
     /// </summary>
     /// <remarks>
@@ -1026,35 +1084,26 @@ public sealed class WledConfigClient
             return before;
         }
 
-        // Built rather than written out, because the one setting sits four objects deep and the
-        // closing braces outnumber anything a string literal can say plainly.
-        var patch = new JsonObject
-        {
-            ["um"] = new JsonObject
-            {
-                ["AudioReactive"] = new JsonObject
-                {
-                    ["sync"] = new JsonObject
-                    {
-                        ["port"] = WledAudioSync.DefaultPort,
-                        ["mode"] = wanted,
-                    },
-                },
-            },
-        };
+        // In the whole document, like every other setting here. This one went on its own, and WLED
+        // reads a post that leaves out "light" as color correction switched off: the house came up
+        // far brighter than the colors chosen for it, with nothing to say why.
+        JsonObject configuration = await ReadConfigurationAsync(cancellationToken).ConfigureAwait(false);
 
-        using var body = new StringContent(patch.ToJsonString(), Encoding.UTF8, "application/json");
+        JsonObject sync = Within(Within(Within(configuration, "um"), "AudioReactive"), "sync");
+        sync["port"] = WledAudioSync.DefaultPort;
+        sync["mode"] = wanted;
 
-        _remembered = null;
-
-        using HttpResponseMessage write = await _http.PostAsync("json/cfg", body, cancellationToken)
+        await PostConfigurationAsync(configuration, "the sound sync setting", cancellationToken)
             .ConfigureAwait(false);
 
-        if (!write.IsSuccessStatusCode)
+        static JsonObject Within(JsonObject parent, string key)
         {
-            throw new WledHttpException(
-                write.StatusCode,
-                $"The controller refused the sound sync setting ({(int)write.StatusCode}).");
+            if (parent[key] is not JsonObject child)
+            {
+                parent[key] = child = [];
+            }
+
+            return child;
         }
 
         await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken).ConfigureAwait(false);

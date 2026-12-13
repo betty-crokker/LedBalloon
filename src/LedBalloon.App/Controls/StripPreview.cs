@@ -478,9 +478,10 @@ public sealed class StripPreview : Control
     }
 
     // The unlit strip rather than black, so a dark LED matches the frame around it.
-    private static int Lit(RgbColor color) => color.R + color.G + color.B == 0
-        ? unchecked((int)Unlit)
-        : unchecked((int)(0xFF000000u | ((uint)color.R << 16) | ((uint)color.G << 8) | color.B));
+    private static int Lit(RgbColor driven) =>
+        Gamma.OnScreen(driven) is var color && color.R + color.G + color.B == 0
+            ? unchecked((int)Unlit)
+            : unchecked((int)(0xFF000000u | ((uint)color.R << 16) | ((uint)color.G << 8) | color.B));
 
     /// <summary>
     /// Reads one segment: its own LEDs where they are along the stretch, and every other LED left

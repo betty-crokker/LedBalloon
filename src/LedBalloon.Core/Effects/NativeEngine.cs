@@ -189,6 +189,8 @@ public static class NativeEngine
 
             byte palette = PaletteFor(segment);
 
+            Native.ColorCorrection((byte)(segment.CorrectsColors ? 1 : 0));
+
             Native.Segment(
                 (byte)mode,
                 palette,
@@ -338,6 +340,10 @@ public static class NativeEngine
                 typeof(NativeEngine).Assembly,
                 (name, _, _) => name == Dll ? handle : 0);
 
+            // Called here so that an engine built before this existed says so now, rather than
+            // failing on the first frame anybody draws.
+            Native.ColorCorrection(1);
+
             return Native.ModeCount() > 0;
         }
         catch (Exception e) when (e is DllNotFoundException or BadImageFormatException
@@ -380,6 +386,9 @@ public static class NativeEngine
 
         [DllImport(Dll, EntryPoint = "wled_orientation")]
         public static extern void Orientation(byte reverse, byte mirror);
+
+        [DllImport(Dll, EntryPoint = "wled_color_correction")]
+        public static extern void ColorCorrection(byte on);
 
         [DllImport(Dll, EntryPoint = "wled_length")]
         public static extern void Length(ushort length);

@@ -63,12 +63,16 @@ public class Appearance
     /// <summary>How many LEDs are left dark before each color of the pattern; null is none.</summary>
     [JsonPropertyName("patternGap")] public int? PatternGap { get; set; }
 
+    /// <summary>The color of the LEDs in the gaps, as hex; null, or black, leaves them dark.</summary>
+    [JsonPropertyName("patternBackground")] public string? PatternBackground { get; set; }
+
     /// <summary>Takes the pattern off, with the spacing that went with it.</summary>
     public void ClearPattern()
     {
         Pattern = null;
         PatternUse = null;
         PatternGap = null;
+        PatternBackground = null;
     }
 
     /// <summary>
@@ -155,6 +159,7 @@ public class Appearance
         other.Pattern = Pattern is null ? null : [.. Pattern];
         other.PatternUse = PatternUse;
         other.PatternGap = PatternGap;
+        other.PatternBackground = PatternBackground;
         other.Split = Split?.Select(segment => segment.Clone()).ToList();
     }
 
@@ -189,6 +194,7 @@ public class Appearance
             && SamePixels(Pattern, other.Pattern)
             && (PatternUse ?? 1) == (other.PatternUse ?? 1)
             && (PatternGap ?? 0) == (other.PatternGap ?? 0)
+            && SameHex(PatternBackground, other.PatternBackground)
             && (Split is null || other.Split is null
                 ? Split is null && other.Split is null
                 : Split.Count == other.Split.Count &&

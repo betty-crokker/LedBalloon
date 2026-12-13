@@ -23,6 +23,15 @@ public sealed class WledSocketClient : IAsyncDisposable
 {
     private static readonly TimeSpan MaxBackoff = TimeSpan.FromSeconds(30);
 
+    /// <summary>The longest message sent this way; anything longer has to go over HTTP.</summary>
+    /// <remarks>
+    /// WLED reads a socket message only when all of it arrives in one network packet. A longer one is
+    /// answered <c>{"error":9}</c> and dropped, so a scene with a many-colored pattern never reached
+    /// the lights while its preset saved perfectly. On 0.15.3, 1428 bytes is taken and 1440 is not;
+    /// this leaves room for a network with smaller packets.
+    /// </remarks>
+    public const int LongestMessage = 1200;
+
     private readonly Uri _endpoint;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
 
@@ -100,7 +109,8 @@ public sealed class WledSocketClient : IAsyncDisposable
 
     /// <summary>
     /// Sends a state patch over the socket. Returns false when the socket is not currently open,
-    /// which is a normal condition while the device reboots or Wi-Fi hiccups; fall back to HTTP.
+    /// which is a normal condition while the device reboots or Wi-Fi hiccups, or when the patch is
+    /// over <see cref="LongestMessage"/>; fall back to HTTP.
     /// </summary>
     public async Task<bool> TrySendAsync(WledState patch, CancellationToken cancellationToken = default)
     {
@@ -113,6 +123,11 @@ public sealed class WledSocketClient : IAsyncDisposable
         }
 
         byte[] payload = JsonSerializer.SerializeToUtf8Bytes(patch, WledJson.Default.WledState);
+
+        if (payload.Length > LongestMessage)
+        {
+            return false;
+        }
 
         await _sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try

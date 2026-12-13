@@ -113,6 +113,9 @@ public sealed partial class ControllerCoverage(
 
     public int TotalLeds { get; } = TotalLeds;
 
+    /// <summary>The controller itself, or null while it is not answering.</summary>
+    public DeviceViewModel? Device { get; init; }
+
     /// <summary>The view model, for the same reason <see cref="SegmentRow.Owner"/> exists.</summary>
     public MainViewModel? Owner { get; init; }
 

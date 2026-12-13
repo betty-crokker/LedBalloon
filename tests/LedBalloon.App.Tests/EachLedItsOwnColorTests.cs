@@ -35,6 +35,14 @@ public class EachLedItsOwnColorTests(UiThreadFixture ui) : IDisposable
 
         app.SegmentLedColors[2].Picked = Colors.Red;
 
+        // The card shows them too. It showed the stretch's own color, black, and called it Solid.
+        PresetDetail card = app.SceneDetails.Single().Segments.First(row => row.Detail.SegmentName == app.SelectedSegment!.Name).Detail;
+        Assert.Equal("Each LED its own color", card.Effect);
+        Assert.False(card.HasPrimary);
+        Assert.Equal(
+            app.SegmentLedColors.Select(led => led.Picked),
+            Assert.IsType<LinearGradientBrush>(card.PaletteSwatch).GradientStops.Where((_, i) => i % 2 == 0).Select(stop => stop.Color));
+
         List<string>? pixels = app.SelectedScene!.Scene!.Segments["rail"].Pixels;
         Assert.NotNull(pixels);
         Assert.Equal(7, pixels!.Count);

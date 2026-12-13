@@ -42,6 +42,25 @@ public class AlookIsEditedAsAlookTests(UiThreadFixture ui) : IDisposable
     });
 
     [Fact]
+    public void A_stretchs_settings_are_saved_as_a_look_whole() => ui.Run(async () =>
+    {
+        MainViewModel app = await SceneAsync();
+        app.SegmentPattern = true;
+        app.PatternGap = 2;
+        app.PatternBackground!.Picked = Avalonia.Media.Colors.Navy;
+        Assert.True(app.EditsOwnSettings);
+
+        app.Ask = _ => Task.FromResult(new ConfirmResult(ConfirmChoice.Accept, Input: "Twinkle on navy"));
+        await app.NewLookCommand.ExecuteAsync(null);
+
+        Look look = app.Project.Looks.Single();
+        Assert.Equal(("Twinkle on navy", 4, 2, "#000080"),
+            (look.Name, look.Pattern!.Count, look.PatternGap!.Value, look.PatternBackground!.ToUpperInvariant()));
+        Assert.Equal(look.Id, app.SelectedScene!.Scene!.Segments["roof"].LookId);
+        Assert.True(app.EditsNamedLook);
+    });
+
+    [Fact]
     public void Changing_the_pattern_of_a_look_changes_the_look() => ui.Run(async () =>
     {
         MainViewModel app = await WithAlookOnBothAsync();

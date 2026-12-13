@@ -3311,7 +3311,7 @@ public sealed partial class MainViewModel : ViewModelBase
         // open row against what the house is showing looked equivalent and is not: a row can be a
         // preset from the WLED app, which has no scene behind it to compare, so applying one left
         // this saying "a preview" over a house that was showing exactly that.
-        ? AppOnly
+        ? AppOnly || HouseHasMovedOn
             ? "Not on the house. Press Show on the house to put it there."
             : "On the house now."
         // What the house is doing is said on the line above the picker, not here: this line is
@@ -3325,6 +3325,7 @@ public sealed partial class MainViewModel : ViewModelBase
         OnPropertyChanged(nameof(SceneUnsaved));
         OnPropertyChanged(nameof(SceneTitle));
         OnPropertyChanged(nameof(SceneState));
+        OnPropertyChanged(nameof(ShowOnTheHouseLabel));
     }
 
     /// <summary>
@@ -3356,6 +3357,7 @@ public sealed partial class MainViewModel : ViewModelBase
         {
             // The line underneath depends on more than the scene, so it is refreshed either way.
             OnPropertyChanged(nameof(SceneState));
+            OnPropertyChanged(nameof(ShowOnTheHouseLabel));
         }
 
         // After the scene, which it names.
@@ -3621,12 +3623,15 @@ public sealed partial class MainViewModel : ViewModelBase
         }
     }
 
-    private void ShowPreview(IReadOnlyDictionary<string, WledState>? states)
+    /// <param name="notOnTheHouse">
+    /// Whether the open scene is only on the photo so far. The photo draws it either way; this is
+    /// what decides whether an edit to it has anywhere to go.
+    /// </param>
+    private void ShowPreview(bool notOnTheHouse)
     {
-        _previewStates = states;
-        Previewing = states is not null;
+        Previewing = notOnTheHouse;
 
-        OnPropertyChanged(nameof(DisplayStates));
+        RebuildSceneStates();
         RefreshAppOnly();
 
         // The per-segment controls read whatever the photo is reading, so they move with it.
@@ -3655,7 +3660,16 @@ public sealed partial class MainViewModel : ViewModelBase
     /// What the button that puts the scene on the house says: what it does while the scene is not
     /// there, and that it is there once it is. The longer sentence is its tooltip.
     /// </summary>
-    public string ShowOnTheHouseLabel => AppOnly ? "Show on the house" : "On the house \u2713";
+    public string ShowOnTheHouseLabel =>
+        AppOnly || HouseHasMovedOn ? "Show on the house" : "On the house \u2713";
+
+    /// <summary>
+    /// The open scene was put on the house and is not there any more: a timer has switched the lights
+    /// off since, or put another scene on.
+    /// </summary>
+    private bool HouseHasMovedOn =>
+        _openScene is { } open && !ReferenceEquals(SceneOnTheHouse, open) &&
+        (SceneOnTheHouse is not null || HouseIsDark());
 
     /// <summary>What the New scene menu calls a copy of the open scene.</summary>
     public string CopySceneLabel => SelectedScene?.Scene is { } scene ? $"Copy of {scene.Name}…" : string.Empty;
@@ -3975,7 +3989,7 @@ public sealed partial class MainViewModel : ViewModelBase
         }
 
         _touchedTheHouse = true;
-        ShowPreview(null);
+        ShowPreview(false);
         RefreshSceneHeading();
         DescribeHouseStatus();
 
@@ -4045,7 +4059,7 @@ public sealed partial class MainViewModel : ViewModelBase
             if (LiveSync)
             {
                 _touchedTheHouse = true;
-                ShowPreview(null);
+                ShowPreview(false);
                 RefreshSceneHeading();
             }
 
@@ -4078,7 +4092,7 @@ public sealed partial class MainViewModel : ViewModelBase
             SceneOnTheHouse = scene;
             _touchedTheHouse = true;
 
-            ShowPreview(null);
+            ShowPreview(false);
             RefreshSceneHeading();
 
             Status = waiting ? PlaylistNeedsSaving(scene) : $"Applied '{scene.Name}'.";
@@ -4667,7 +4681,13 @@ public sealed partial class MainViewModel : ViewModelBase
         {
             _sceneBeforeEdit = value?.Scene?.Clone();
             SceneEdited = false;
+
+            // Another scene to look at, so the photo is of that.
+            PhotoShowsHouse = false;
         }
+
+        _openScene = value?.Scene;
+        OnPropertyChanged(nameof(CanChoosePhoto));
 
         SceneDetails.Clear();
         SceneNotes.Clear();
@@ -4679,7 +4699,7 @@ public sealed partial class MainViewModel : ViewModelBase
         // No scene open: no preview, and the cards describe what is really on the house.
         if (value is null)
         {
-            ShowPreview(null);
+            ShowPreview(false);
             DescribeTheHouse();
             RefreshSceneHeading();
             return;
@@ -4695,6 +4715,7 @@ public sealed partial class MainViewModel : ViewModelBase
         {
             AdoptionReport report = PresetAdoption.Plan(Project, preset);
             scene = report.Scene;
+            _openScene = scene;
 
             foreach (AdoptionNote note in report.Notes)
             {
@@ -4704,7 +4725,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
         if (scene is null)
         {
-            ShowPreview(null);
+            ShowPreview(false);
             DescribeTheHouse();
             RefreshSceneHeading();
             return;
@@ -4713,7 +4734,7 @@ public sealed partial class MainViewModel : ViewModelBase
         if (_openingWhatIsShowing)
         {
             // Already on the house, so there is nothing to preview and nothing to send.
-            ShowPreview(null);
+            ShowPreview(false);
             RefreshSceneHeading();
         }
         else
@@ -4721,7 +4742,7 @@ public sealed partial class MainViewModel : ViewModelBase
             // On the photo. Whether it reaches the house is what Sync decides, the same as every
             // other change: with it on the house follows what is on screen, and opening a scene is
             // a change to what is on screen. With it off this is a preview and the banner says so.
-            ShowPreview(SceneResolver.Resolve(Project, scene));
+            ShowPreview(true);
             RefreshSceneHeading();
 
             if (LiveSync && !_redrawingScene)
@@ -5243,6 +5264,21 @@ public sealed partial class MainViewModel : ViewModelBase
         }
     }
 
+    /// <summary>The color of the LEDs between, as a color box; black is dark.</summary>
+    public SegmentColorSlot? PatternBackground { get; private set; }
+
+    /// <summary>Only with LEDs between the colors for it to show on.</summary>
+    public bool PatternHasGap => PatternGap > 0;
+
+    private void SetPatternBackground(int index, Color color)
+    {
+        if (!_suppressPush)
+        {
+            EditPattern((entry, _) => entry.PatternBackground =
+                (color.R | color.G | color.B) == 0 ? null : new RgbColor(color.R, color.G, color.B).ToHex());
+        }
+    }
+
     public decimal PatternUseLimit =>
         Math.Max(SceneResolver.WidestPatternUse(PatternColors, (int)(PatternGap ?? 0)), 1);
 
@@ -5427,6 +5463,12 @@ public sealed partial class MainViewModel : ViewModelBase
             }
         }
 
+        RgbColor between = RgbColor.TryParse(OpenPattern?.PatternBackground, out RgbColor set) ? set : RgbColor.Black;
+        PatternBackground = new SegmentColorSlot(
+            0, "Background color", Color.FromRgb(between.R, between.G, between.B), SetPatternBackground, PickColorAsync);
+        OnPropertyChanged(nameof(PatternBackground));
+        OnPropertyChanged(nameof(PatternHasGap));
+
         OnPropertyChanged(nameof(SegmentPattern));
         OnPropertyChanged(nameof(SegmentCanHavePattern));
         OnPropertyChanged(nameof(SegmentCanHaveOwnColors));
@@ -5496,7 +5538,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
             return needed <= room
                 ? string.Empty
-                : $"Each color needs a segment, and the controller only has room for {room} more in this scene. " +
+                : $"Each color needs a segment, and so does a background. The controller only has room for {room} more in this scene. " +
                   $"This pattern has {needed}. Remove {needed - room}, or some LEDs will stay dark.";
         }
     }
@@ -8080,6 +8122,7 @@ public sealed partial class MainViewModel : ViewModelBase
                 device.Capabilities?.LedCount ?? 0)
             {
                 Owner = this,
+                Device = device,
                 Host = device.Host,
                 IsConnected = device.IsConnected,
                 Wiring = [.. device.Outputs],
@@ -8364,6 +8407,73 @@ public sealed partial class MainViewModel : ViewModelBase
         }
 
         return lengths;
+    }
+
+    /// <summary>
+    /// Has the photo and every preview draw what this controller would show with the color
+    /// correction it now has.
+    /// </summary>
+    private void DrawWithColorCorrectionOf(DeviceViewModel device)
+    {
+        if (device.DeviceKey is not { } key || device.ColorCorrection is not { } on)
+        {
+            return;
+        }
+
+        ControllerTiming timing = FrameTimes?.GetValueOrDefault(key) is { IntervalMilliseconds: > 0 } known
+            ? known
+            : new ControllerTiming(EffectSimulation.DefaultFrameMilliseconds, FrameTime.MinimumFrameDelay);
+
+        FrameTimes = new Dictionary<string, ControllerTiming>(
+            FrameTimes ?? new Dictionary<string, ControllerTiming>(), StringComparer.OrdinalIgnoreCase)
+        {
+            [key] = timing with { CorrectsColors = on },
+        };
+        RefreshPreview();
+    }
+
+    /// <summary>
+    /// Turns a controller's color correction on or off. Straight away rather than with Save: it is a
+    /// setting of the controller's, and what it does is judged by looking at the lights.
+    /// </summary>
+    [RelayCommand]
+    private async Task ToggleColorCorrectionAsync(DeviceViewModel? device)
+    {
+        if (device?.ColorCorrection is not { } was || IsBusy)
+        {
+            device?.ShowColorCorrectionAgain();
+            return;
+        }
+
+        bool on = !was;
+        IsBusy = true;
+
+        try
+        {
+            await ConfigClientFor(device.Host).SetColorCorrectionAsync(on);
+            device.ColorCorrection = on;
+
+            // Writing a controller's settings resets its segments. They are put back from what it
+            // reports, and it does not report the colors of single LEDs, so those are sent again.
+            if (device.IsOn && device.DeviceKey is { } key && SceneOnTheHouse is { } scene &&
+                Project.SegmentsOn(key).Any(run =>
+                    scene.Segments.TryGetValue(run.Id, out SceneEntry? entry) &&
+                    Project.Wearing(entry).Pixels is { Count: > 0 }))
+            {
+                PostAndNote(device, SceneResolver.ResolveFor(Project, scene, key));
+            }
+
+            Status = $"{device.DisplayName}: color correction is {(on ? "on" : "off")}.";
+        }
+        catch (Exception ex) when (ex is WledException or HttpRequestException or TaskCanceledException)
+        {
+            device.ShowColorCorrectionAgain();
+            Status = $"Could not change color correction on {device.DisplayName}: {ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
     }
 
     private bool CanTidyOutputs => _outputsToTidy.Count > 0 && !IsBusy;
@@ -8740,6 +8850,14 @@ public sealed partial class MainViewModel : ViewModelBase
     {
         switch (e.PropertyName)
         {
+            case nameof(DeviceViewModel.ColorCorrection):
+                if (sender is DeviceViewModel corrected)
+                {
+                    DrawWithColorCorrectionOf(corrected);
+                }
+
+                break;
+
             case nameof(DeviceViewModel.IsConnected):
                 OnPropertyChanged(nameof(ControllerSummary));
 
@@ -8807,12 +8925,118 @@ public sealed partial class MainViewModel : ViewModelBase
     /// </summary>
     public IReadOnlyDictionary<string, WledState> HouseStates => _pendingStates ?? ControllerStates;
 
-    /// <summary>What the photo is showing, which is a preview whenever a saved scene is open.</summary>
-    public IReadOnlyDictionary<string, WledState> DisplayStates =>
-        _previewStates ?? _pendingStates ?? ControllerStates;
+    /// <summary>
+    /// What is being edited: the open scene as it would look on the house, or the house when no
+    /// scene is open. The editor reads this, and so does the photo unless it was asked for the house.
+    /// </summary>
+    /// <remarks>
+    /// The scene, even once it has been put on the house. It used to be whatever the controllers
+    /// reported from then on, so a timer switching the lights off in the evening turned the photo
+    /// dark in front of somebody still editing Christmas.
+    /// </remarks>
+    public IReadOnlyDictionary<string, WledState> DisplayStates => _sceneStates ?? HouseStates;
 
-    private IReadOnlyDictionary<string, WledState>? _previewStates;
+    /// <summary>What the photo draws.</summary>
+    public IReadOnlyDictionary<string, WledState> PhotoStates => PhotoShowsHouse ? HouseStates : DisplayStates;
 
+    /// <summary>Whether the photo was asked to show what the house is doing rather than the open scene.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PhotoShowsScene))]
+    [NotifyPropertyChangedFor(nameof(PhotoStates))]
+    private bool _photoShowsHouse;
+
+    public bool PhotoShowsScene
+    {
+        get => !PhotoShowsHouse;
+        set => PhotoShowsHouse = !value;
+    }
+
+    /// <summary>With no scene open there is only the house to show.</summary>
+    public bool CanChoosePhoto => SelectedScene is not null;
+
+    /// <summary>The scene the panel is describing, which for a WLED preset is what adopting it would make.</summary>
+    private Scene? _openScene;
+
+    private IReadOnlyDictionary<string, WledState>? _sceneStates;
+
+    /// <summary>Works out what the open scene would look like on the house.</summary>
+    /// <remarks>
+    /// What the scene leaves alone goes on showing what it shows now, as it would on the house, so
+    /// this is redone when the house changes as well as when the scene does.
+    /// </remarks>
+    private void RebuildSceneStates()
+    {
+        if (_openScene is not { } scene)
+        {
+            _sceneStates = null;
+        }
+        else
+        {
+            var states = new Dictionary<string, WledState>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (string key in Project.ActiveControllerKeys())
+            {
+                WledState? now = HouseStates.GetValueOrDefault(key);
+
+                // Left alone by the scene; or playing this scene's playlist, which is as like it as
+                // anything could be, and says which of its scenes it has got to.
+                if (now is not null &&
+                    (!Project.Covers(scene, key) || (now.On != false && ReferenceEquals(PlayingOn(key, now), scene))))
+                {
+                    states[key] = now;
+                }
+                else if (Project.Covers(scene, key))
+                {
+                    states[key] = AsItWouldLook(scene, key, now);
+                }
+            }
+
+            _sceneStates = states;
+        }
+
+        OnPropertyChanged(nameof(DisplayStates));
+        OnPropertyChanged(nameof(PhotoStates));
+    }
+
+    private WledState AsItWouldLook(Scene scene, string key, WledState? now)
+    {
+        // A playlist opens on its first scene.
+        Scene shown = PlaylistPlan.For(Project, scene, key) is { } playlist
+            ? PlaylistPlan.On(Project, playlist, key)[0].Scene
+            : scene;
+
+        WledState state = SceneResolver.ResolveFor(Project, shown, key);
+        state.Brightness ??= now?.Brightness;
+
+        foreach (Segment run in Project.SegmentsOn(key))
+        {
+            int id = Project.WledSegmentIdFor(run);
+            int at = state.Segments?.FindIndex(s => s.Id == id) ?? -1;
+
+            if (at < 0)
+            {
+                continue;
+            }
+
+            WledSegment? was = now?.Segments?.FirstOrDefault(s => s.Id == id);
+
+            if (!shown.UnlistedSegmentsOff && !shown.Segments.ContainsKey(run.Id))
+            {
+                state.Segments![at] = was is null
+                    ? new WledSegment { Id = id, Start = run.Start, Stop = run.StopExclusive, On = false }
+                    : SceneResolver.WithLayers(Project, run, was, now!.Segments!);
+            }
+            else if (was is not null && state.Segments![at].Layers is null)
+            {
+                // Anything the scene does not say, down to a slider, stays where the house has it.
+                WledSegment whole = was.Clone();
+                whole.MergeFrom(state.Segments[at]);
+                state.Segments[at] = whole;
+            }
+        }
+
+        return state;
+    }
     /// <summary>True while the photo is showing a scene the house is not.</summary>
     [ObservableProperty] private bool _previewing;
 
@@ -9599,6 +9823,20 @@ public sealed partial class MainViewModel : ViewModelBase
                 continue;
             }
 
+            if (worn.Pixels is { Count: > 0 } leds)
+            {
+                return LedByLed(leds);
+            }
+
+            // A pattern or a split is several sets of colors, and the stretch's own are left over.
+            if (worn is { Pattern.Count: > 0 } or { Split.Count: > 0 } &&
+                Project.Segments.First(run => run.Id == segmentId) is { } stretch &&
+                SceneResolver.Layered(stretch, worn) is { Count: > 0 } several)
+            {
+                return SideBySide(
+                    several.Select(one => (one, Describe(stretch, one, DeviceFor(stretch), palettes: PalettesOn(key)))));
+            }
+
             // Palette 0 is "Default" - the effect's own choice, which for Solid is the run's colour.
             // Looked up as a gradient it came back as WLED's rainbow, so Stairs white, one run of
             // plain white, wore a rainbow chip. Its colour is the better answer, and is taken below.
@@ -10068,7 +10306,8 @@ public sealed partial class MainViewModel : ViewModelBase
                     _measuredFrameTimes.TryGetValue(key, out int measured)
                         ? measured
                         : FrameTime.EstimateMilliseconds(leds),
-                    FrameTime.Constant(configured));
+                    FrameTime.Constant(configured),
+                    device.ColorCorrection ?? true);
             }
             catch (Exception ex) when (ex is WledException or HttpRequestException or TaskCanceledException)
             {
@@ -10076,7 +10315,11 @@ public sealed partial class MainViewModel : ViewModelBase
                 // a run with nothing at all falls back to the estimate at the next reading.
                 if (_measuredFrameTimes.TryGetValue(key, out int measured))
                 {
-                    times[key] = new ControllerTiming(measured, FrameTime.MinimumFrameDelay);
+                    times[key] = new ControllerTiming(measured, FrameTime.MinimumFrameDelay, device.ColorCorrection ?? true);
+                }
+                else if (FrameTimes?.TryGetValue(key, out ControllerTiming before) == true)
+                {
+                    times[key] = before;
                 }
             }
         }
@@ -10285,7 +10528,7 @@ public sealed partial class MainViewModel : ViewModelBase
         if (!_hasPendingChanges && _darkPatches.Count == 0)
         {
             _pendingStates = null;
-            OnPropertyChanged(nameof(DisplayStates));
+            RebuildSceneStates();
             OnPropertyChanged(nameof(HasPendingChanges));
             RefreshAppOnly();
             RefreshPreview();
@@ -10337,7 +10580,7 @@ public sealed partial class MainViewModel : ViewModelBase
         }
 
         _pendingStates = states;
-        OnPropertyChanged(nameof(DisplayStates));
+        RebuildSceneStates();
         OnPropertyChanged(nameof(HasPendingChanges));
         RefreshAppOnly();
         RefreshPreview();
@@ -10439,13 +10682,12 @@ public sealed partial class MainViewModel : ViewModelBase
             || wled.Brightness == 0;
 
         // Several segments on one stretch: the card has room for one line, so it names what they run
-        // and how many there are, with the first two's colors beside it. The editor has the rest.
+        // and how many there are, with all their colors side by side. The editor has the rest.
         if (!isOff && wled.Layers is { Count: > 0 } layers)
         {
             PresetDetail[] each =
                 [.. layers.Select(layer => Describe(run, layer.Look, device, palettes: palettes))];
             PresetDetail first = each[0];
-            PresetDetail second = each.FirstOrDefault(d => !SameBrush(d.PrimarySwatch, first.PrimarySwatch)) ?? first;
             string[] effects = [.. each.Select(d => d.Effect).Distinct(StringComparer.Ordinal)];
             string shown = effects.Length > 3
                 ? string.Join(", ", effects.Take(3)) + "…"
@@ -10454,9 +10696,28 @@ public sealed partial class MainViewModel : ViewModelBase
             return first with
             {
                 Effect = each.Length == 1 ? shown : $"{shown}, {each.Length} segments",
-                SecondarySwatch = second.PrimarySwatch,
-                HasSecondary = first.HasPrimary && second.HasPrimary && !ReferenceEquals(first, second),
+                PaletteSwatch = SideBySide(layers.Select(layer => layer.Look).Zip(each)),
+                HasPrimary = false,
+                HasSecondary = false,
             };
+        }
+
+        // A color for each LED: those are what it shows, and the Solid underneath them is only there
+        // for WLED. Its own color is whatever was left in it, which drew the bar in black.
+        if (!isOff && wled.Individual is { Length: > 0 } individual)
+        {
+            return new PresetDetail(
+                run.Name,
+                "Each LED its own color",
+                Palette: string.Empty,
+                Motion: "does not move",
+                PrimarySwatch: Brushes.Transparent,
+                SecondarySwatch: Brushes.Transparent,
+                HasSecondary: false,
+                Fidelity: string.Empty,
+                IsOff: false,
+                HasPrimary: false,
+                PaletteSwatch: LedByLed(individual.Take(Math.Max(run.Count, 1))));
         }
 
         string effectName = wled.Effect is { } fx
@@ -10509,7 +10770,7 @@ public sealed partial class MainViewModel : ViewModelBase
         // every color control, but a gradient it may well ignore is a picture rather than a
         // control, and a wrong picture is worse than none.
         IBrush? gradient = effect.Declared && effect.UsesPalette
-            ? Gradient(wled, palettes, primary, secondary)
+            ? Gradient(wled, palettes)
             : null;
 
         // Only when the photo is standing in for the effect rather than running it. The other half
@@ -10536,8 +10797,63 @@ public sealed partial class MainViewModel : ViewModelBase
             PaletteSwatch: gradient);
     }
 
-    private static bool SameBrush(IBrush a, IBrush b) =>
-        a is ISolidColorBrush x && b is ISolidColorBrush y && x.Color == y.Color;
+    /// <summary>
+    /// The colors of several segments in one bar, a band each: the palette where a segment is on one,
+    /// and its color where it is not.
+    /// </summary>
+    private static IBrush SideBySide(IEnumerable<(WledSegment Wled, PresetDetail Detail)> segments)
+    {
+        (WledSegment Wled, PresetDetail Detail)[] each = [.. segments];
+        var stops = new GradientStops();
+
+        for (int i = 0; i < each.Length; i++)
+        {
+            (WledSegment wled, PresetDetail detail) = each[i];
+
+            // "* Color 1" is the color, known without the controller's palettes having been read. And
+            // "Default" is the color too, for an effect that reads one.
+            bool plain = wled.Palette == SceneResolver.ColorOnePalette ||
+                         (wled.Palette is null or 0 && detail.HasPrimary);
+
+            RgbColor own = ColorIn(wled, 0);
+            GradientStops band = !plain && detail.PaletteSwatch is LinearGradientBrush held
+                ? held.GradientStops
+                : [new GradientStop(Color.FromRgb(own.R, own.G, own.B), 0), new GradientStop(Color.FromRgb(own.R, own.G, own.B), 1)];
+
+            foreach (GradientStop stop in band)
+            {
+                stops.Add(new GradientStop(stop.Color, (i + stop.Offset) / each.Length));
+            }
+        }
+
+        return Across(stops);
+    }
+
+    /// <summary>A color per LED in one bar, a band each, from the stretch's first LED.</summary>
+    private static IBrush LedByLed(IEnumerable<string> leds)
+    {
+        string[] each = [.. leds];
+        var stops = new GradientStops();
+
+        for (int i = 0; i < each.Length; i++)
+        {
+            string hex = each[i].StartsWith('#') ? each[i] : "#" + each[i];
+            RgbColor led = RgbColor.TryParse(hex, out RgbColor parsed) ? parsed : RgbColor.Black;
+            Color color = Color.FromRgb(led.R, led.G, led.B);
+
+            stops.Add(new GradientStop(color, (double)i / each.Length));
+            stops.Add(new GradientStop(color, (i + 1d) / each.Length));
+        }
+
+        return Across(stops);
+    }
+
+    private static LinearGradientBrush Across(GradientStops stops) => new()
+    {
+        StartPoint = new RelativePoint(0, 0.5, RelativeUnit.Relative),
+        EndPoint = new RelativePoint(1, 0.5, RelativeUnit.Relative),
+        GradientStops = stops,
+    };
 
     /// <summary>One of a segment's stored colors, or black for a slot it does not have.</summary>
     private static RgbColor ColorIn(WledSegment wled, int slot) =>
@@ -10552,13 +10868,12 @@ public sealed partial class MainViewModel : ViewModelBase
     /// Sampled through the palette's own <see cref="WledPalette.ColorAt"/>, which is what the photo
     /// draws through, so the strip of color on a row is the same strip of color on the house. Some
     /// palettes are defined in terms of the segment's own slots - "Color 1", "Colors 1&amp;2" - and
-    /// those need the segment's colors to mean anything, which is why they are passed in.
+    /// those need the segment's colors to mean anything. Its own three slots, whichever the effect
+    /// reads: Colortwinkles reads none itself, and on "Color 1" its bar came out black.
     /// </remarks>
     private static IBrush? Gradient(
         WledSegment wled,
-        IReadOnlyDictionary<int, WledPalette>? palettes,
-        RgbColor primary,
-        RgbColor secondary)
+        IReadOnlyDictionary<int, WledPalette>? palettes)
     {
         if (wled.Palette is not { } id ||
             palettes is null ||
@@ -10567,7 +10882,7 @@ public sealed partial class MainViewModel : ViewModelBase
             return null;
         }
 
-        return GradientOf(palette, primary, secondary, RgbColor.Black);
+        return GradientOf(palette, ColorIn(wled, 0), ColorIn(wled, 1), ColorIn(wled, 2));
     }
 
     /// <summary>One palette as a left-to-right gradient, sampled through its own ColorAt.</summary>
@@ -10585,12 +10900,7 @@ public sealed partial class MainViewModel : ViewModelBase
             stops.Add(new GradientStop(Color.FromRgb(at.R, at.G, at.B), t));
         }
 
-        return new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0, 0.5, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(1, 0.5, RelativeUnit.Relative),
-            GradientStops = stops,
-        };
+        return Across(stops);
     }
 
     /// <summary>Turns WLED's speed and intensity numbers into something you can picture.</summary>

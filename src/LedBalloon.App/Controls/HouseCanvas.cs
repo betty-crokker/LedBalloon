@@ -853,9 +853,11 @@ public sealed class HouseCanvas : Control
             Point at = ToControl(image, segment.PositionOf(index));
 
             // Sampled across the LEDs this fixture stands for, so a run on a palette shows the
-            // palette and an effect that lights a scattered few still registers.
-            RgbColor color = appearance.ColorAt(
-                PositionFraction(segment, index), FixtureSpan(segment));
+            // palette and an effect that lights a scattered few still registers. The brightest of
+            // them, not a blend: in a pattern the next LED is usually dark, and blended with it the
+            // colors all but disappeared against the house.
+            RgbColor color = appearance.BrightestAt(index, FixtureStep(segment)) ??
+                appearance.ColorAt(PositionFraction(segment, index), FixtureSpan(segment));
 
             // Two passes: a soft halo, then the pixel itself. Reads like a light at night rather
             // than a dot on a diagram.
@@ -1077,6 +1079,32 @@ public sealed class HouseCanvas : Control
         EffectSimulation? Simulation = null)
     {
         /// <summary>
+        /// The brightest of the LEDs one drawn light stands for, from <paramref name="first"/> on, or
+        /// null for an effect that is only being approximated.
+        /// </summary>
+        public RgbColor? BrightestAt(int first, int count)
+        {
+            if (Simulation is not { } running)
+            {
+                return null;
+            }
+
+            RgbColor best = RgbColor.Black;
+
+            for (int i = first; i < Math.Min(first + count, running.Segment.Pixels.Length); i++)
+            {
+                RgbColor pixel = running.Segment.AsWired(i);
+
+                if (pixel.R + pixel.G + pixel.B > best.R + best.G + best.B)
+                {
+                    best = pixel;
+                }
+            }
+
+            return Gamma.OnScreen(new RgbColor((byte)(best.R * Scale), (byte)(best.G * Scale), (byte)(best.B * Scale)));
+        }
+
+        /// <summary>
         /// The color a fraction along the run, optionally averaged over the stretch of it that one
         /// sample covers.
         /// </summary>
@@ -1113,10 +1141,10 @@ public sealed class HouseCanvas : Control
 
                 int count = to - from + 1;
 
-                return new RgbColor(
+                return Gamma.OnScreen(new RgbColor(
                     (byte)(r / count * Scale),
                     (byte)(g / count * Scale),
-                    (byte)(b / count * Scale));
+                    (byte)(b / count * Scale)));
             }
 
             if (Wled?.Palette is not { } index || index == 0 ||
@@ -1200,7 +1228,8 @@ public sealed class HouseCanvas : Control
             return null;
         }
 
-        string signature = EffectLibrary.SignatureOf(wled, segment.Count);
+        bool corrects = FrameTimes?.GetValueOrDefault(controllerKey) is not { IntervalMilliseconds: > 0, CorrectsColors: false };
+        string signature = $"{EffectLibrary.SignatureOf(wled, segment.Count)}#{corrects}";
 
         if (_running.TryGetValue(id, out (string Signature, EffectSimulation Simulation) existing))
         {
@@ -1229,7 +1258,8 @@ public sealed class HouseCanvas : Control
             palette,
             timing.IntervalMilliseconds,
             timing.FrameTimeMilliseconds,
-            index => PalettesOn(controllerKey)?.GetValueOrDefault(index));
+            index => PalettesOn(controllerKey)?.GetValueOrDefault(index),
+            corrects);
 
         if (started is null)
         {

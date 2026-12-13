@@ -112,6 +112,46 @@ public class ARepeatingPatternIsEditedTests(UiThreadFixture ui) : IDisposable
         Assert.Contains("Repeats every 20 LEDs along 40", app.SegmentPatternSummary, StringComparison.Ordinal);
     });
 
+    [Fact]
+    public void The_leds_between_can_have_a_color() => ui.Run(async () =>
+    {
+        MainViewModel app = await SceneAsync();
+        app.SegmentPattern = true;
+        SceneEntry entry = app.SelectedScene!.Scene!.Segments["roof"];
+        Assert.Equal(Colors.Black, app.PatternBackground!.Picked);
+
+        app.PatternBackground.Picked = Colors.Navy;
+        Assert.Equal("#000080", entry.PatternBackground, ignoreCase: true);
+        Assert.Equal(Colors.Navy, app.PatternBackground.Picked);
+        Assert.Equal(5, SceneResolver.Layered(app.Project.Segments.Single(), entry).Count);
+
+        app.PatternBackground.Picked = Colors.Black;
+        Assert.Null(entry.PatternBackground);
+
+        Assert.True(app.PatternHasGap);
+        app.PatternGap = 0;
+        Assert.False(app.PatternHasGap);
+    });
+
+    /// <summary>
+    /// Colortwinkles reads no color slot of its own, so the bar on the card was drawn in black.
+    /// </summary>
+    [Fact]
+    public void The_card_shows_the_patterns_colors() => ui.Run(async () =>
+    {
+        MainViewModel app = await SceneAsync(["", "!,!;!,!;!", "Fade speed,Spawn speed;;!;;m12=0"]);
+        app.SegmentPattern = true;
+        app.PatternBackground!.Picked = Colors.Navy;
+
+        PresetDetail card = app.SceneDetails.Single().Segments.Single().Detail;
+        Assert.Equal([Colors.Red, Colors.Lime, Colors.Blue, Colors.Yellow, Colors.Navy], Bands(card.PaletteSwatch));
+        Assert.False(card.HasPrimary);
+        Assert.False(card.HasSecondary);
+    });
+
+    private static IEnumerable<Color> Bands(IBrush? brush) =>
+        Assert.IsType<LinearGradientBrush>(brush).GradientStops.Select(stop => stop.Color).Distinct();
+
     /// <summary>Scenes saved when the blacks were in the list open as colors and a gap, unchanged.</summary>
     [Fact]
     public void A_pattern_saved_with_its_blacks_opens_as_colors_and_a_gap() => ui.Run(async () =>
@@ -129,10 +169,10 @@ public class ARepeatingPatternIsEditedTests(UiThreadFixture ui) : IDisposable
         Assert.Equal(2, app.SegmentPatternColors.Count);
     });
 
-    private async Task<MainViewModel> SceneAsync()
+    private async Task<MainViewModel> SceneAsync(string[]? data = null)
     {
         FakeController controller = FakeController.Start(
-            ["Solid", "Blink", "Colortwinkles"], null, null, FakeController.Key, on: true);
+            ["Solid", "Blink", "Colortwinkles"], data, null, FakeController.Key, on: true);
         _open.Add(controller);
 
         MainViewModel app = new(scanForControllers: false, AppPreferences.Load(_preferences));

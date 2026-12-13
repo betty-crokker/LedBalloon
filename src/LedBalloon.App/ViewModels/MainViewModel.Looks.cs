@@ -208,10 +208,10 @@ public sealed partial class MainViewModel
         }
 
         ConfirmResult answer = await ask(new ConfirmRequest(
-            Title: "New look",
-            Message: "It starts with this stretch's settings. This stretch uses it from now on, and any " +
+            Title: "Save as a look",
+            Message: "It keeps this stretch's settings. This stretch uses the look from now on, and any " +
                      "other stretch or scene can too.",
-            AcceptText: "Create",
+            AcceptText: "Save",
             CancelText: "Cancel",
             InputLabel: "Look name",
             InputDefault: Project.UniqueLookName($"{segment.Name} look")));

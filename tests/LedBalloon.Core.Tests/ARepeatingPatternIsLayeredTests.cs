@@ -119,7 +119,48 @@ public class ARepeatingPatternIsLayeredTests
         WledSegment red = state.Segments!.Single(s => s.Id == 2);
         Segment roof = project.Segments.Single(s => s.Id == "roof");
         Assert.Equal([1, 5, 9, 13, 17], SplitGeometry.Covers(roof, red).SelectMany(leds => leds));
-        Assert.Equal((10, 29, true), (red.Start!.Value, red.Stop!.Value, red.Reverse!.Value));
+        Assert.Equal((12, 29, true), (red.Start!.Value, red.Stop!.Value, red.Reverse!.Value));
+    }
+
+    /// <summary>
+    /// Found on South, whose roofline is reversed: five colors twinkled as one. WLED reads a reversed
+    /// segment's LED back from a different place than it draws it, unless the range ends on an LED
+    /// that is used, so each color was fading its neighbor's light instead of its own.
+    /// </summary>
+    [Theory]
+    [InlineData(285, 2, 1)]
+    [InlineData(285, 1, 2)]
+    [InlineData(300, 2, 1)]
+    [InlineData(41, 3, 0)]
+    [InlineData(43, 4, 2)]
+    public void A_reversed_run_reads_back_the_leds_it_drew(int count, int use, int gap)
+    {
+        var run = new Segment { Start = 25, Count = count, Reverse = true };
+        var look = new Appearance
+        {
+            Effect = 74, Pattern = ["#FF0000", "#00FF00", "#0000FF", "#FFFF00", "#FFAA02"],
+            PatternUse = use, PatternGap = gap, PatternBackground = "#B7BBB8",
+        };
+
+        IReadOnlyList<WledSegment> drawn = SceneResolver.Layered(run, look);
+
+        // Not an LED lost to it.
+        Assert.Equal(
+            Enumerable.Range(0, count),
+            drawn.SelectMany(wled => SplitGeometry.Covers(run, wled)).SelectMany(leds => leds).Order());
+
+        foreach (WledSegment wled in drawn)
+        {
+            int[][] covers = SplitGeometry.Covers(run, wled);
+
+            for (int i = 0; i < covers.Length; i++)
+            {
+                // Segment::getPixelColor, which is not the mirror image of setPixelColor.
+                int wire = wled.Start!.Value + ((covers.Length - 1 - i) * (wled.Grouping!.Value + wled.Spacing!.Value));
+
+                Assert.Contains(run.StopExclusive - 1 - wire, covers[i]);
+            }
+        }
     }
 
     /// <summary>Saying an old pattern the new way must not change a single thing that is sent.</summary>
@@ -156,6 +197,95 @@ public class ARepeatingPatternIsLayeredTests
 
         Assert.All(drawn, s => Assert.Equal((5, 253), (s.Grouping!.Value, s.Spacing!.Value)));
         Assert.Equal([81, 167, 253], drawn.Select(s => s.Start!.Value));
+    }
+
+    /// <summary>On the gaps and nowhere else, so it cannot wipe the pixels a twinkle reads back.</summary>
+    [Theory]
+    [InlineData(false, 1, 1)]
+    [InlineData(true, 1, 1)]
+    [InlineData(false, 2, 3)]
+    [InlineData(true, 2, 3)]
+    public void A_background_lights_exactly_the_leds_between(bool reverse, int use, int gap)
+    {
+        var run = new Segment { Start = 25, Count = 41, Reverse = reverse };
+        var look = new Appearance
+        {
+            Effect = 74, Brightness = 90, Pattern = ["#FF0000", "#00FF00"],
+            PatternUse = use, PatternGap = gap, PatternBackground = "#000040",
+        };
+
+        IReadOnlyList<WledSegment> drawn = SceneResolver.Layered(run, look);
+
+        Assert.Equal(3, drawn.Count);
+        Assert.Equal((0, (byte)90, new RgbColor(0, 0, 64)), (drawn[2].Effect!.Value, drawn[2].Brightness!.Value, drawn[2].PrimaryColor));
+        Assert.Equal(
+            Enumerable.Range(0, 41).Where(led => led % (use + gap) < gap),
+            SplitGeometry.Covers(run, drawn[2]).SelectMany(leds => leds).Order());
+        Assert.Equal(
+            Enumerable.Range(0, 41),
+            drawn.SelectMany(wled => SplitGeometry.Covers(run, wled)).SelectMany(leds => leds).Order());
+    }
+
+    [Theory]
+    [InlineData(null, 1)]
+    [InlineData("#000000", 1)]
+    [InlineData("#0000FF", 0)]
+    public void No_background_takes_no_segment(string? background, int gap)
+    {
+        var look = new Appearance { Pattern = ["#FF0000", "#00FF00"], PatternUse = 1, PatternGap = gap, PatternBackground = background };
+
+        Assert.Equal(2, SceneResolver.Layered(new Segment { Count = 41 }, look).Count);
+    }
+
+    /// <summary>The whole way through the engine: the twinkles still come and go beside it.</summary>
+    [Fact]
+    public void Colors_still_twinkle_beside_a_background()
+    {
+        var run = new Segment { Count = 60 };
+        var look = new Appearance
+        {
+            On = true, Effect = 0, Speed = 180, Intensity = 200, Pattern = ["#FF0000"],
+            PatternUse = 1, PatternGap = 1, PatternBackground = "#0000FF",
+        };
+        var wled = new WledSegment { Start = 0, Stop = 60 };
+        SceneResolver.Wear(wled, run, look);
+
+        foreach (SegmentLayer layer in wled.Layers!.Take(1))
+        {
+            layer.Look.Effect = 1;
+        }
+
+        if (EffectLibrary.Simulate(wled, 60, ["Solid", "Colortwinkles"], null) is not { } simulation)
+        {
+            Assert.False(EffectLibrary.UsingEngine);
+            return;
+        }
+
+        bool lit = false;
+        for (int i = 0; i < 100; i++)
+        {
+            simulation.Advance(40);
+            RgbColor[] pixels = simulation.Segment.Pixels;
+            lit |= pixels.Where((_, led) => led % 2 == 1).Any(color => color.R > 0);
+            Assert.All(pixels.Where((_, led) => led % 2 == 0), color => Assert.Equal(new RgbColor(0, 0, 255), color));
+        }
+
+        Assert.True(lit);
+    }
+
+    [Fact]
+    public void The_background_is_part_of_the_look()
+    {
+        var look = new Appearance { Pattern = ["#FF0000"], PatternGap = 1, PatternBackground = "#0000FF" };
+        var copy = new Appearance();
+        look.CopyTo(copy);
+        Assert.True(copy.Matches(look));
+
+        copy.PatternBackground = "#00FF00";
+        Assert.False(copy.Matches(look));
+
+        copy.ClearPattern();
+        Assert.Null(copy.PatternBackground);
     }
 
     [Fact]

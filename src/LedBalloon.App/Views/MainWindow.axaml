@@ -633,16 +633,34 @@
           </ScrollViewer>
         </Border>
 
-        <ctrl:HouseCanvas Project="{Binding Project}"
-                          Photo="{Binding PhotoBytes, Converter={x:Static vm:Converters.PhotoBitmap}}"
-                          LayoutRevision="{Binding LayoutRevision}"
-                          SelectedSegment="{Binding SelectedSegment}"
-                          ControllerStates="{Binding DisplayStates}"
-                          Palettes="{Binding Palettes}"
-                          EffectNames="{Binding EffectNames}"
-                          FrameTimes="{Binding FrameTimes}"
-                          IsDrawing="False"
-                          SegmentPicked="OnSegmentPicked" />
+        <Panel>
+          <ctrl:HouseCanvas Project="{Binding Project}"
+                            Photo="{Binding PhotoBytes, Converter={x:Static vm:Converters.PhotoBitmap}}"
+                            LayoutRevision="{Binding LayoutRevision}"
+                            SelectedSegment="{Binding SelectedSegment}"
+                            ControllerStates="{Binding PhotoStates}"
+                            Palettes="{Binding Palettes}"
+                            EffectNames="{Binding EffectNames}"
+                            FrameTimes="{Binding FrameTimes}"
+                            IsDrawing="False"
+                            SegmentPicked="OnSegmentPicked" />
+
+          <!-- What the photo is of. On the photo because it changes nothing else, and dark in either
+               theme because the photo is. -->
+          <ThemeVariantScope RequestedThemeVariant="Dark" IsVisible="{Binding CanChoosePhoto}"
+                             HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12">
+            <Border Background="#C0101216" CornerRadius="6" Padding="12,2">
+              <StackPanel Orientation="Horizontal" Spacing="16">
+                <RadioButton Content="Scene" GroupName="PhotoOf" IsChecked="{Binding PhotoShowsScene}"
+                             AutomationProperties.AutomationId="PhotoShowsScene"
+                             ToolTip.Tip="The photo shows the scene you are editing" />
+                <RadioButton Content="House now" GroupName="PhotoOf" IsChecked="{Binding PhotoShowsHouse}"
+                             AutomationProperties.AutomationId="PhotoShowsHouse"
+                             ToolTip.Tip="The photo shows what the lights are doing right now" />
+              </StackPanel>
+            </Border>
+          </ThemeVariantScope>
+        </Panel>
       </DockPanel>
 
       <!-- ================= SETUP: describe the house ================= -->
@@ -838,6 +856,23 @@
                                          Text="{Binding AbsenceNote}" />
                             </StackPanel>
                           </DockPanel>
+
+                          <!-- On the card rather than behind the pencil: two controllers set
+                               differently show the same color differently, and that is only noticed
+                               where they can be seen side by side. -->
+                          <StackPanel Margin="2,0,0,0" Spacing="2"
+                                      IsVisible="{Binding Device.HasColorCorrection, FallbackValue=False}">
+                            <CheckBox Content="Color correction"
+                                      AutomationProperties.AutomationId="ColorCorrection"
+                                      ToolTip.Tip="Makes the lights look like the colors you pick. Changes this controller straight away, for every scene."
+                                      IsChecked="{Binding Device.ColorCorrection, Mode=OneWay}"
+                                      IsEnabled="{Binding !Owner.IsBusy}"
+                                      Command="{Binding Owner.ToggleColorCorrectionCommand}"
+                                      CommandParameter="{Binding Device}" />
+                            <TextBlock Classes="hint" Foreground="#C9821B" TextWrapping="Wrap"
+                                       IsVisible="{Binding Device.ColorsAreUncorrected, FallbackValue=False}"
+                                       Text="Off, so pale and dark colors look brighter here than the ones you pick." />
+                          </StackPanel>
 
                           <!-- One block per LED output, because the order within an output is now
                                something you set, and "move earlier" means nothing unless you can

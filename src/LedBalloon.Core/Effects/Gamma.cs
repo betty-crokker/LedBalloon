@@ -1,3 +1,5 @@
+using LedBalloon.Core.Models;
+
 namespace LedBalloon.Core.Effects;
 
 /// <summary>
@@ -41,4 +43,25 @@ public static class Gamma
 
     /// <summary>The table entry for <paramref name="value"/>.</summary>
     public static byte Correct(byte value) => Table[value];
+
+    /// <summary>What a controller drives an LED at when it is asked for a color.</summary>
+    /// <param name="corrects">Whether that controller has color correction on.</param>
+    public static RgbColor Driven(RgbColor picked, bool corrects) => corrects
+        ? new RgbColor(Correct(picked.R), Correct(picked.G), Correct(picked.B))
+        : picked;
+
+    /// <summary>
+    /// The color on a screen that looks like an LED driven at this.
+    /// </summary>
+    /// <remarks>
+    /// An LED driven at half gives half the light, and half the light looks like 186 on a screen,
+    /// not 128. Drawn as it came, every preview was darker than the house: a gray picked at 183 is
+    /// driven at 100 and looks much like 183 again, and was drawn at 100. With color correction off
+    /// it is driven at 183 and looks nearly white, which is what the photo has to show.
+    /// </remarks>
+    public static RgbColor OnScreen(RgbColor driven) =>
+        new(Screen[driven.R], Screen[driven.G], Screen[driven.B]);
+
+    private static readonly byte[] Screen =
+        [.. Enumerable.Range(0, 256).Select(v => (byte)Math.Round(Math.Pow(v / 255d, 1 / 2.2) * 255))];
 }

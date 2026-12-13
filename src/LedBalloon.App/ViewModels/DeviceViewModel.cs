@@ -33,6 +33,27 @@ public sealed partial class DeviceViewModel : ObservableObject, IAsyncDisposable
     /// <summary>The name the user gave this controller, held in the project.</summary>
     [ObservableProperty] private string? _assignedName;
 
+    /// <summary>
+    /// Whether this controller corrects colors so they look as they were picked, or null until it
+    /// has said. See <see cref="WledConfigClient.GetColorCorrectionAsync"/>.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasColorCorrection))]
+    [NotifyPropertyChangedFor(nameof(ColorsAreUncorrected))]
+    private bool? _colorCorrection;
+
+    public bool HasColorCorrection => ColorCorrection is not null;
+
+    public bool ColorsAreUncorrected => ColorCorrection == false;
+
+    /// <summary>Puts a switch bound to this back, after a change the controller would not take.</summary>
+    public void ShowColorCorrectionAgain()
+    {
+        bool? was = ColorCorrection;
+        ColorCorrection = null;
+        ColorCorrection = was;
+    }
+
     private bool _applyingRemoteState;
 
     public DeviceViewModel(string host, string? discoveredName = null)
@@ -125,7 +146,9 @@ public sealed partial class DeviceViewModel : ObservableObject, IAsyncDisposable
     {
         try
         {
-            IReadOnlyList<LedBus> wiring = await new WledConfigClient(Host).GetLedBusesAsync();
+            var config = new WledConfigClient(Host) { RemembersWhatItRead = true };
+            IReadOnlyList<LedBus> wiring = await config.GetLedBusesAsync();
+            bool? correcting = await config.GetColorCorrectionAsync();
 
             OnUi(() =>
             {
@@ -136,6 +159,7 @@ public sealed partial class DeviceViewModel : ObservableObject, IAsyncDisposable
                 }
 
                 OnPropertyChanged(nameof(Outputs));
+                ColorCorrection = correcting;
             });
         }
         catch (Exception)
